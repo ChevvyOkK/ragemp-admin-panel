@@ -1,0 +1,37 @@
+{
+  "name": "ragemp-admin-panel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web admin panel for ragemp-rp-server: NestJS + Kysely (MariaDB) + RabbitMQ + Vue 3",
+  "license": "MIT",
+  "workspaces": [
+    "backend",
+    "frontend"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev:backend": "npm --workspace=backend run dev",
+    "dev:frontend": "npm --workspace=frontend run dev",
+    "build": "npm --workspace=backend run build && npm --workspace=frontend run build",
+    "typecheck": "npm --workspace=backend run typecheck && npm --workspace=frontend run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
+    "test:integration": "npm --workspace=backend run test:integration",
+    "migrate": "npm --workspace=backend run migrate",
+    "seed:admin": "npm --workspace=backend run seed:admin"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-vue": "^10.6.2",
+    "globals": "^16.5.0",
+    "prettier": "^3.6.2",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.48.0"
+  }
+}
