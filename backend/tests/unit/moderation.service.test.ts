@@ -93,4 +93,29 @@ describe('ModerationService', () => {
     expect(res.balance).toEqual({ cash: 5000, bank: 10000 });
     expect(store.giveMoney).toHaveBeenCalledOnce();
   });
+
+  it('forbids kick, ban and jail on yourself but still lets you receive money', async () => {
+    const self: ModerationTarget = {
+      accountId: chief.accountId,
+      login: chief.login,
+      adminLevel: chief.adminLevel,
+      character: { id: 77, fullName: 'Chief Self', cash: 1, bank: 1 },
+    };
+    const { service, store, publisher } = createSetup(self);
+
+    await expect(service.kick(chief, chief.accountId, 'oops')).rejects.toThrow(ForbiddenException);
+    await expect(service.ban(chief, chief.accountId, 1, 'oops')).rejects.toThrow(
+      ForbiddenException,
+    );
+    await expect(service.jail(chief, chief.accountId, 5, 'oops')).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(store.ban).not.toHaveBeenCalled();
+    expect(store.recordAudit).not.toHaveBeenCalled();
+    expect(publisher.publish).not.toHaveBeenCalled();
+
+    await expect(service.giveMoney(chief, chief.accountId, 'cash', 10)).resolves.toMatchObject({
+      ok: true,
+    });
+  });
 });

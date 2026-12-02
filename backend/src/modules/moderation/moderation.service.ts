@@ -191,13 +191,13 @@ export class ModerationService {
     targetAccountId: number,
     enforceHierarchy = true,
   ): Promise<ModerationTarget> {
+    // A mistyped ID must not end with the admin banning or jailing themselves.
+    if (enforceHierarchy && targetAccountId === admin.accountId) {
+      throw new ForbiddenException('Cannot apply this action to yourself');
+    }
     const target = await this.store.findTarget(targetAccountId);
     if (!target) throw new NotFoundException('Target account not found');
-    if (
-      enforceHierarchy &&
-      target.accountId !== admin.accountId &&
-      admin.adminLevel <= target.adminLevel
-    ) {
+    if (enforceHierarchy && admin.adminLevel <= target.adminLevel) {
       throw new ForbiddenException('Cannot target an admin of equal or higher level');
     }
     return target;
