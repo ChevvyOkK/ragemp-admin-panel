@@ -69,4 +69,23 @@ describe('AuthService', () => {
     await expect(service.login('Mod', 'bad2', '10.0.0.1')).rejects.toThrow(UnauthorizedException);
     await expect(service.login('Mod', 'secret123', '10.0.0.1')).rejects.toThrow(HttpException);
   });
+
+  it('caps password spraying: many logins from one IP hit the per-IP ceiling', async () => {
+    const { service } = makeAuthService([], 5);
+    let blocked = false;
+    for (let i = 0; i < 40; i++) {
+      try {
+        await service.login(`user${i}`, 'guess', '10.9.9.9');
+      } catch (err) {
+        if (err instanceof HttpException && err.getStatus() === 429) blocked = true;
+      }
+    }
+    expect(blocked).toBe(true);
+    await expect(service.login('another', 'guess', '10.9.9.9')).rejects.toMatchObject({
+      status: 429,
+    });
+    await expect(service.login('another', 'guess', '10.8.8.8')).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
 });

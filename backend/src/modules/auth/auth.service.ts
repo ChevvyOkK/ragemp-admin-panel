@@ -19,6 +19,8 @@ interface TokenClaims {
   adminLevel: number;
 }
 
+export const MAX_ATTEMPTS_PER_IP = 30;
+
 // Constant-time fallback hash so unknown logins take roughly the same CPU time as wrong passwords.
 const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8u1S5J8d3x9e5Y5d5P8e5R8h5C5t1K';
 
@@ -35,7 +37,11 @@ export class AuthService {
     password: string,
     clientKey: string,
   ): Promise<{ token: string; admin: AdminPrincipal }> {
-    if (!this.limiter.tryConsume(`${clientKey}:${login.toLowerCase()}`)) {
+    // Two buckets: per ip+login stops brute force on one account, per ip stops password spraying
+    // across many logins from one address.
+    const withinIpLimit = this.limiter.tryConsume(`ip:${clientKey}`, MAX_ATTEMPTS_PER_IP);
+    const withinLoginLimit = this.limiter.tryConsume(`${clientKey}:${login.toLowerCase()}`);
+    if (!withinIpLimit || !withinLoginLimit) {
       throw new HttpException(
         'Too many login attempts, try again later',
         HttpStatus.TOO_MANY_REQUESTS,
