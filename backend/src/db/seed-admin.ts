@@ -1,12 +1,11 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { parseConfig } from '../core/config.js';
+import { resolveSeedCredentials } from './seed-credentials.js';
 import { createDb } from './database.js';
 
 async function main() {
-  const login = process.env.SEED_ADMIN_LOGIN ?? 'admin';
-  const password = process.env.SEED_ADMIN_PASSWORD ?? 'Admin12345!';
-  const level = Number(process.env.SEED_ADMIN_LEVEL ?? '3');
+  const { login, password, level, generated } = resolveSeedCredentials(process.env);
 
   const config = parseConfig(process.env);
   const db = createDb({
@@ -39,6 +38,7 @@ async function main() {
     console.log(`Created admin account "${login}" (level ${level})`);
   }
 
+  if (generated) console.log(`Generated password (shown once): ${password}`);
   await db.destroy();
 }
 
