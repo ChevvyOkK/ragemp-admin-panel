@@ -140,4 +140,17 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
       .expect(201);
     expect(res.body.balance).toEqual({ cash: 100, bank: 1500 });
   });
+
+  it('rejects an oversized player search query with 400', async () => {
+    const agent = request.agent(app.getHttpServer());
+    await agent.post('/api/auth/login').send({ login: 'mod', password: 'modpass123' }).expect(200);
+    await agent
+      .get('/api/players')
+      .query({ q: 'x'.repeat(65) })
+      .expect(400);
+    await agent
+      .get('/api/players')
+      .query({ q: 'x'.repeat(64) })
+      .expect(200);
+  });
 });

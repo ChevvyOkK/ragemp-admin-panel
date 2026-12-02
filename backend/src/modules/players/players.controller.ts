@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Get,
   Inject,
@@ -12,6 +13,8 @@ import { TOKENS } from '../../core/tokens.js';
 import { AdminAuthGuard, MinAdminLevel } from '../auth/auth.guard.js';
 import type { PlayersStore } from './players.types.js';
 
+const MAX_QUERY_LENGTH = 64;
+
 @Controller('api/players')
 @UseGuards(AdminAuthGuard)
 @MinAdminLevel(1)
@@ -20,6 +23,9 @@ export class PlayersController {
 
   @Get()
   async list(@Query('q') q = '', @Query('page') pageRaw = '1', @Query('limit') limitRaw = '20') {
+    if (q.length > MAX_QUERY_LENGTH) {
+      throw new BadRequestException(`Query must be at most ${MAX_QUERY_LENGTH} characters`);
+    }
     const page = Math.max(1, Number.parseInt(pageRaw, 10) || 1);
     const limit = Math.min(50, Math.max(1, Number.parseInt(limitRaw, 10) || 20));
     const offset = (page - 1) * limit;
