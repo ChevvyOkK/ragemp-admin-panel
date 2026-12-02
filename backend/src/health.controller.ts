@@ -1,9 +1,11 @@
 import { Controller, Get, Inject } from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { sql, type Kysely } from 'kysely';
 import type { GameCommandPublisher } from './core/rabbitmq.js';
 import { TOKENS } from './core/tokens.js';
 import type { Database } from './db/schema.js';
 
+@ApiTags('health')
 @Controller('api/health')
 export class HealthController {
   constructor(
@@ -12,6 +14,7 @@ export class HealthController {
   ) {}
 
   @Get()
+  @ApiOperation({ summary: 'Liveness plus MariaDB and RabbitMQ connectivity (no auth).' })
   async check() {
     let dbOk = false;
     try {

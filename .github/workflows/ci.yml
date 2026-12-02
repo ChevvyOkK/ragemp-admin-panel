@@ -20,6 +20,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: OpenAPI document is up to date
+        run: |
+          npm run openapi:export
+          git diff --exit-code -- docs/openapi.json
 
   integration:
     runs-on: ubuntu-latest

@@ -11,18 +11,21 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { ApiBody, ApiOperation, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
+import { jsonSchema } from '../../openapi/zod-schema.js';
 import type { AppConfig } from '../../core/config.js';
 import { TOKENS } from '../../core/tokens.js';
 import { ADMIN_COOKIE_NAME, AdminAuthGuard, CurrentAdmin } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AdminPrincipal } from './auth.types.js';
 
-const loginBodySchema = z.object({
+export const loginBodySchema = z.object({
   login: z.string().trim().min(1).max(20),
   password: z.string().min(1).max(128),
 });
 
+@ApiTags('auth')
 @Controller('api/auth')
 export class AuthController {
   constructor(
@@ -31,6 +34,13 @@ export class AuthController {
   ) {}
 
   @Post('login')
+  @ApiOperation({ summary: 'Log in with the in-game account; sets the httpOnly session cookie.' })
+  @ApiBody({ schema: jsonSchema(loginBodySchema) })
+  @ApiResponse({ status: 200, description: 'Logged in; body contains the admin principal' })
+  @ApiResponse({ status: 400, description: 'Invalid payload' })
+  @ApiResponse({ status: 401, description: 'Invalid credentials' })
+  @ApiResponse({ status: 403, description: 'Account is not an admin (admin_level = 0)' })
+  @ApiResponse({ status: 429, description: 'Too many attempts for this IP or IP+login' })
   @HttpCode(200)
   async login(
     @Body() body: unknown,
@@ -61,6 +71,7 @@ export class AuthController {
   }
 
   @Post('logout')
+  @ApiOperation({ summary: 'Clear the session cookie.' })
   @HttpCode(200)
   logout(@Res({ passthrough: true }) res: Response) {
     res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' });
@@ -68,6 +79,10 @@ export class AuthController {
   }
 
   @Get('me')
+  @ApiOperation({ summary: 'Current admin, with admin_level re-read from the database.' })
+  @ApiSecurity('cookie')
+  @ApiSecurity('bearer')
+  @ApiResponse({ status: 401, description: 'Missing or invalid session' })
   @UseGuards(AdminAuthGuard)
   me(@CurrentAdmin() admin: AdminPrincipal) {
     return { admin };

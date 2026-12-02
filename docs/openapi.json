@@ -1,0 +1,702 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "HealthController_check",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Liveness plus MariaDB and RabbitMQ connectivity (no auth).",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "login": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "login",
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Logged in; body contains the admin principal"
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          },
+          "403": {
+            "description": "Account is not an admin (admin_level = 0)"
+          },
+          "429": {
+            "description": "Too many attempts for this IP or IP+login"
+          }
+        },
+        "summary": "Log in with the in-game account; sets the httpOnly session cookie.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Clear the session cookie.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "AuthController_me",
+        "parameters": [],
+        "responses": {
+          "401": {
+            "description": "Missing or invalid session"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Current admin, with admin_level re-read from the database.",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/players": {
+      "get": {
+        "operationId": "PlayersController_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "1..50, default 20",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "At most 64 characters",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Query longer than 64 characters"
+          },
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 1"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Search by login, character name, Discord tag or numeric account or character id.",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/api/players/{accountId}": {
+      "get": {
+        "operationId": "PlayersController_getDossier",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 1"
+          },
+          "404": {
+            "description": "Player account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Player dossier: character, inventory, last 50 transactions, bans, jails, alerts.",
+        "tags": [
+          "players"
+        ]
+      }
+    },
+    "/api/players/{accountId}/kick": {
+      "post": {
+        "operationId": "ModerationController_kick",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "description": "accounts.id of the target player",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Applied; body reports whether the command was queued to the game server"
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "403": {
+            "description": "Admin level too low, or target is an admin of equal or higher level"
+          },
+          "404": {
+            "description": "Target account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Kick a player (level 1). Audited and published to game.inbox as admin.kick.",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/players/{accountId}/ban": {
+      "post": {
+        "operationId": "ModerationController_ban",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "description": "accounts.id of the target player",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hours": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 43800
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "hours",
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Applied; body reports whether the command was queued to the game server"
+          },
+          "400": {
+            "description": "Invalid payload"
+          },
+          "403": {
+            "description": "Admin level too low, or target is an admin of equal or higher level"
+          },
+          "404": {
+            "description": "Target account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Ban a player; hours = 0 is permanent (level 2). Audited, stored in bans, published as admin.ban.",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/players/{accountId}/jail": {
+      "post": {
+        "operationId": "ModerationController_jail",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "description": "accounts.id of the target player",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1440
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "minutes",
+                  "reason"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Applied; body reports whether the command was queued to the game server"
+          },
+          "400": {
+            "description": "Invalid payload or target has no character"
+          },
+          "403": {
+            "description": "Admin level too low, or target is an admin of equal or higher level"
+          },
+          "404": {
+            "description": "Target account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Jail a player, replacing any active sentence (level 1). Published as admin.jail.",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/players/{accountId}/unjail": {
+      "post": {
+        "operationId": "ModerationController_unjail",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "description": "accounts.id of the target player",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Applied; body reports whether the command was queued to the game server"
+          },
+          "400": {
+            "description": "No active sentence or target has no character"
+          },
+          "403": {
+            "description": "Admin level too low, or target is an admin of equal or higher level"
+          },
+          "404": {
+            "description": "Target account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Release an active jail sentence (level 1). Published as admin.unjail.",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/players/{accountId}/givemoney": {
+      "post": {
+        "operationId": "ModerationController_giveMoney",
+        "parameters": [
+          {
+            "name": "accountId",
+            "required": true,
+            "in": "path",
+            "description": "accounts.id of the target player",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "cash",
+                      "bank"
+                    ]
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100000000
+                  }
+                },
+                "required": [
+                  "kind",
+                  "amount"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Applied; body reports whether the command was queued to the game server"
+          },
+          "400": {
+            "description": "Invalid payload, no character, or balance would overflow INT UNSIGNED"
+          },
+          "403": {
+            "description": "Admin level too low, or target is an admin of equal or higher level"
+          },
+          "404": {
+            "description": "Target account not found"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Add cash or bank money in one transaction with ledger and audit rows (level 3).",
+        "tags": [
+          "moderation"
+        ]
+      }
+    },
+    "/api/economy/overview": {
+      "get": {
+        "operationId": "EconomyController_overview",
+        "parameters": [
+          {
+            "name": "hours",
+            "required": false,
+            "in": "query",
+            "description": "Window; other values fall back to 24",
+            "schema": {
+              "enum": [
+                24,
+                168,
+                720
+              ],
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 1"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Money supply, flows by reason, top earners, ledger mismatches and income spikes.",
+        "tags": [
+          "economy"
+        ]
+      }
+    },
+    "/api/audit": {
+      "get": {
+        "operationId": "AuditController_listAudit",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "1..100, default 30",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "targetAccountId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "adminAccountId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "action",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 1"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Admin action log, newest first.",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/alerts": {
+      "get": {
+        "operationId": "AuditController_listAlerts",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "1..100, default 30",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 1"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Anti-cheat alerts written by the game server, newest first.",
+        "tags": [
+          "audit"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "RAGE MP Admin Panel API",
+    "description": "Admin API over the ragemp-rp-server database. Authenticate with POST /api/auth/login: the JWT is set in an httpOnly cookie (a Bearer header is also accepted). RBAC levels: 1 = view/kick/jail/unjail, 2 = ban, 3 = givemoney.",
+    "version": "0.1.0",
+    "contact": {}
+  },
+  "tags": [],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "ragemp_admin_token"
+      },
+      "bearer": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http"
+      }
+    },
+    "schemas": {}
+  }
+}

@@ -22,7 +22,8 @@
     "test": "npm --workspace=backend run test && npm --workspace=frontend run test",
     "test:integration": "npm --workspace=backend run test:integration",
     "migrate": "npm --workspace=backend run migrate",
-    "seed:admin": "npm --workspace=backend run seed:admin"
+    "seed:admin": "npm --workspace=backend run seed:admin",
+    "openapi:export": "npm --workspace=backend run openapi:export"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.1",

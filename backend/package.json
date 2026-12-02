@@ -11,12 +11,14 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "migrate": "tsx src/db/migrate.ts up",
-    "seed:admin": "tsx src/db/seed-admin.ts"
+    "seed:admin": "tsx src/db/seed-admin.ts",
+    "openapi:export": "tsx src/openapi/export.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
+    "@nestjs/swagger": "^11.4.8",
     "amqplib": "^0.10.9",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",

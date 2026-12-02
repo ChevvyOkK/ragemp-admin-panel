@@ -1,8 +1,14 @@
 import { Controller, Get, Inject, Query, UseGuards } from '@nestjs/common';
+import { ApiOperation, ApiQuery, ApiResponse, ApiSecurity, ApiTags } from '@nestjs/swagger';
 import { TOKENS } from '../../core/tokens.js';
 import { AdminAuthGuard, MinAdminLevel } from '../auth/auth.guard.js';
 import type { AuditStore } from './audit.types.js';
 
+@ApiTags('audit')
+@ApiSecurity('cookie')
+@ApiSecurity('bearer')
+@ApiResponse({ status: 401, description: 'Missing or invalid session' })
+@ApiResponse({ status: 403, description: 'Requires admin level 1' })
 @Controller('api')
 @UseGuards(AdminAuthGuard)
 @MinAdminLevel(1)
@@ -10,6 +16,12 @@ export class AuditController {
   constructor(@Inject(TOKENS.AUDIT_REPO) private readonly store: AuditStore) {}
 
   @Get('audit')
+  @ApiOperation({ summary: 'Admin action log, newest first.' })
+  @ApiQuery({ name: 'action', required: false })
+  @ApiQuery({ name: 'adminAccountId', required: false, type: Number })
+  @ApiQuery({ name: 'targetAccountId', required: false, type: Number })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: '1..100, default 30' })
   async listAudit(
     @Query('action') action?: string,
     @Query('adminAccountId') adminRaw?: string,
@@ -32,6 +44,10 @@ export class AuditController {
   }
 
   @Get('alerts')
+  @ApiOperation({ summary: 'Anti-cheat alerts written by the game server, newest first.' })
+  @ApiQuery({ name: 'type', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: '1..100, default 30' })
   async listAlerts(
     @Query('type') type?: string,
     @Query('page') pageRaw = '1',
