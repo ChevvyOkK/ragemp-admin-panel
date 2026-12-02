@@ -69,7 +69,7 @@ export class AuthService {
     const token = jwt.sign(
       { sub: String(admin.accountId), login: admin.login, adminLevel: admin.adminLevel },
       this.config.JWT_SECRET,
-      { expiresIn: this.config.JWT_TTL_SECONDS },
+      { expiresIn: this.config.JWT_TTL_SECONDS, algorithm: 'HS256' },
     );
     return { token, admin };
   }
@@ -77,7 +77,7 @@ export class AuthService {
   async verifyToken(token: string): Promise<AdminPrincipal> {
     let claims: TokenClaims;
     try {
-      claims = jwt.verify(token, this.config.JWT_SECRET) as TokenClaims;
+      claims = jwt.verify(token, this.config.JWT_SECRET, { algorithms: ['HS256'] }) as TokenClaims;
     } catch {
       throw new UnauthorizedException('Invalid or expired session');
     }

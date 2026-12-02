@@ -12,6 +12,9 @@ const envSchema = z.object({
   JWT_TTL_SECONDS: z.coerce.number().int().positive().default(43200),
   PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGIN: z.string().min(1).default('http://localhost:5173'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Number of reverse-proxy hops to trust for req.ip / X-Forwarded-For; 0 = direct connection.
+  TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
   ANOMALY_INCOME_THRESHOLD: z.coerce.number().int().positive().default(100000),
 });
 
@@ -20,5 +23,13 @@ export type AppConfig = z.infer<typeof envSchema>;
 export function parseConfig(env: Record<string, string | undefined>): AppConfig {
   const normalized = { ...env };
   if (normalized.AMQP_URL === '') delete normalized.AMQP_URL;
-  return envSchema.parse(normalized);
+  const config = envSchema.parse(normalized);
+  if (config.NODE_ENV === 'production' && isPlaceholderSecret(normalized.JWT_SECRET)) {
+    throw new Error('JWT_SECRET must be set to a unique value when NODE_ENV=production');
+  }
+  return config;
+}
+
+function isPlaceholderSecret(secret: string | undefined): boolean {
+  return !secret || /change-this|dev-only|change-me/i.test(secret);
 }

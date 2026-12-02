@@ -52,6 +52,7 @@ export class AuthController {
     res.cookie(ADMIN_COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
+      secure: this.config.NODE_ENV === 'production',
       maxAge: this.config.JWT_TTL_SECONDS * 1000,
       path: '/',
     });
