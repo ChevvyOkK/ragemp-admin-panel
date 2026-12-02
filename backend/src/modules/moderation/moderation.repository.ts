@@ -1,5 +1,6 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
 import type { Database } from '../../db/schema.js';
+import { applyGive } from './balance.js';
 import type {
   AuditInput,
   ModerationStore,
@@ -119,8 +120,7 @@ export class ModerationRepository implements ModerationStore {
         .forUpdate()
         .executeTakeFirstOrThrow();
 
-      const nextCash = kind === 'cash' ? locked.cash + amount : locked.cash;
-      const nextBank = kind === 'bank' ? locked.bank + amount : locked.bank;
+      const { cash: nextCash, bank: nextBank } = applyGive(locked, kind, amount);
       const balanceAfter = kind === 'cash' ? nextCash : nextBank;
 
       await trx
