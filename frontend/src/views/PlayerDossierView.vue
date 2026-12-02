@@ -223,6 +223,45 @@ onMounted(() => void load());
         </div>
       </section>
 
+      <section class="rounded-xl border border-slate-800 bg-slate-900 p-5 space-y-3">
+        <h2 class="text-base font-semibold">Наказания и алерты</h2>
+        <div class="flex flex-wrap gap-2 text-xs" data-testid="punishment-status">
+          <span
+            v-if="dossier.activeBan"
+            class="rounded bg-rose-500/20 px-2 py-1 text-rose-300"
+            data-testid="active-ban"
+          >
+            БАН: {{ dossier.activeBan.reason }} ·
+            {{
+              dossier.activeBan.expiresAt
+                ? `до ${formatDateTime(dossier.activeBan.expiresAt)}`
+                : 'навсегда'
+            }}
+          </span>
+          <span v-if="dossier.activeJail" class="rounded bg-amber-500/20 px-2 py-1 text-amber-300">
+            ТЮРЬМА: {{ dossier.activeJail.reason }} · осталось
+            {{ Math.ceil(dossier.activeJail.remainingSeconds / 60) }} мин
+          </span>
+          <span v-if="!dossier.activeBan && !dossier.activeJail" class="text-slate-400">
+            Активных наказаний нет
+          </span>
+        </div>
+        <ul v-if="dossier.bans.length || dossier.jails.length" class="space-y-1 text-xs font-mono">
+          <li v-for="b in dossier.bans" :key="`ban-${b.id}`" class="text-slate-300">
+            Бан #{{ b.id }} · {{ b.reason }} · {{ b.adminLogin ?? '—' }} ·
+            {{ formatDateTime(b.createdAt) }}
+          </li>
+          <li v-for="j in dossier.jails" :key="`jail-${j.id}`" class="text-slate-300">
+            Тюрьма #{{ j.id }} · {{ j.minutes }} мин · {{ j.reason }} · {{ j.adminLogin ?? '—' }}
+          </li>
+        </ul>
+        <ul v-if="dossier.alerts.length" class="space-y-1 text-xs font-mono text-slate-400">
+          <li v-for="a in dossier.alerts" :key="`alert-${a.id}`">
+            Античит · {{ a.type }} · {{ formatDateTime(a.createdAt) }}
+          </li>
+        </ul>
+      </section>
+
       <div class="grid gap-6 lg:grid-cols-2">
         <section class="rounded-xl border border-slate-800 bg-slate-900 p-5">
           <h2 class="text-base font-semibold">Инвентарь ({{ dossier.inventory.length }}/20)</h2>
