@@ -18,7 +18,7 @@ import type { OutboxRelay } from '../../src/modules/outbox/outbox.relay.js';
 import { RabbitGamePublisher } from '../../src/core/rabbitmq.js';
 import { createDb, migrationProvider } from '../../src/db/database.js';
 import type { Database } from '../../src/db/schema.js';
-import { applyHttpSettings } from '../../src/http-setup.js';
+import { applyHttpSettings, applySecurityHeaders } from '../../src/http-setup.js';
 import { ADMIN_COOKIE_NAME } from '../../src/modules/auth/auth.guard.js';
 
 const amqpUrl = process.env.AMQP_URL ?? 'amqp://ragemp:ragemp@127.0.0.1:5672';
@@ -168,6 +168,7 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
     }).compile();
     app = moduleRef.createNestApplication();
     applyHttpSettings(app, config);
+    applySecurityHeaders(app);
     app.use(cookieParser());
     await app.init();
     http = app.getHttpServer();

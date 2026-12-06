@@ -10,7 +10,8 @@ import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
 import { MemoryDenylist } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
-import { applyHttpSettings } from '../../src/http-setup.js';
+import { applyHttpSettings, applySecurityHeaders } from '../../src/http-setup.js';
+import { setupDocs } from '../../src/openapi/document.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
 import { AdminAuthGuard } from '../../src/modules/auth/auth.guard.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
@@ -18,7 +19,7 @@ import { AuthService } from '../../src/modules/auth/auth.service.js';
 const SECRET = 'http-setup-secret-minimum-32-characters';
 let app: INestApplication | undefined;
 
-async function makeApp(env: Record<string, string>) {
+async function makeApp(env: Record<string, string>, withDocs = false) {
   const config = parseConfig({ JWT_SECRET: SECRET, ...env });
   const hash = await bcrypt.hash('pass12345', 4);
   const ref = await Test.createTestingModule({
@@ -44,7 +45,9 @@ async function makeApp(env: Record<string, string>) {
   }).compile();
   app = ref.createNestApplication();
   applyHttpSettings(app, config);
+  applySecurityHeaders(app);
   app.use(cookieParser());
+  if (withDocs) setupDocs(app);
   await app.init();
   return app;
 }
@@ -126,5 +129,36 @@ describe('HTTP settings', () => {
     // A validly signed token without a jti could never be revoked, so it is refused.
     const noJti = jwt.sign({ sub: '1' }, SECRET, { algorithm: 'HS256' });
     await request(server).get('/api/auth/me').set('Authorization', `Bearer ${noJti}`).expect(401);
+  });
+});
+
+describe('security headers', () => {
+  it('sends helmet headers and a locked-down CSP on API responses, including errors', async () => {
+    const server = (await makeApp({})).getHttpServer();
+    for (const res of [
+      await request(server).get('/api/auth/me'), // 401
+      await request(server).get('/api/nope'), // 404
+    ]) {
+      const csp = String(res.headers['content-security-policy']);
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+      expect(res.headers['strict-transport-security']).toMatch(/max-age=/);
+      expect(res.headers['referrer-policy']).toBe('no-referrer');
+      expect(res.headers['cross-origin-opener-policy']).toBe('same-origin');
+      expect(res.headers['x-powered-by']).toBeUndefined();
+    }
+  });
+
+  it('relaxes only what Swagger UI needs on /docs and keeps scripts same-origin', async () => {
+    const server = (await makeApp({}, true)).getHttpServer();
+    const res = await request(server).get('/docs');
+    expect(res.status).toBe(200);
+    const csp = String(res.headers['content-security-policy']);
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).not.toMatch(/script-src[^;]*unsafe-inline/);
+    expect(csp).toContain("style-src 'self' 'unsafe-inline'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(res.text).not.toMatch(/<script(?![^>]*\ssrc=)[^>]*>/);
   });
 });

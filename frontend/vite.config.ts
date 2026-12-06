@@ -1,9 +1,10 @@
 import tailwindcss from '@tailwindcss/vite';
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
+import { cspPlugin } from './csp';
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
+  plugins: [vue(), tailwindcss(), cspPlugin()],
   server: {
     port: 5173,
     proxy: {

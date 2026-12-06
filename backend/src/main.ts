@@ -5,7 +5,7 @@ import cookieParser from 'cookie-parser';
 import pino from 'pino';
 import { AppModule } from './app.module.js';
 import { parseConfig } from './core/config.js';
-import { applyHttpSettings } from './http-setup.js';
+import { applyHttpSettings, applySecurityHeaders } from './http-setup.js';
 import { setupDocs } from './openapi/document.js';
 import { RabbitGamePublisher } from './core/rabbitmq.js';
 import { TOKENS } from './core/tokens.js';
@@ -26,6 +26,7 @@ async function bootstrap() {
   );
 
   applyHttpSettings(app, config);
+  applySecurityHeaders(app);
   app.use(cookieParser());
   app.enableCors({
     origin: config.CORS_ORIGIN,
