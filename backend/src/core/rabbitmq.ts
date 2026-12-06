@@ -1,21 +1,24 @@
 import amqp, { type ChannelModel, type ConfirmChannel } from 'amqplib';
 import {
-  buildGameCommand,
   DEAD_LETTER_EXCHANGE,
   DEAD_LETTER_QUEUE,
   QUEUES,
-  type AdminGameCommandType,
-  type AdminGamePayload,
+  type AdminGameCommand,
 } from '../contract/game-commands.js';
 
+const CONFIRM_TIMEOUT_MS = 10_000;
+
 export interface GameCommandPublisher {
-  publish<T extends AdminGameCommandType>(type: T, payload: AdminGamePayload<T>): Promise<boolean>;
+  /** Resolves once the broker has confirmed the message; rejects on any failure. */
+  send(command: AdminGameCommand): Promise<void>;
   isConnected(): boolean;
   close(): Promise<void>;
 }
 
 export const noopPublisher: GameCommandPublisher = {
-  publish: async () => false,
+  send: async () => {
+    throw new Error('AMQP_URL is not configured');
+  },
   isConnected: () => false,
   close: async () => undefined,
 };
@@ -35,22 +38,32 @@ export class RabbitGamePublisher implements GameCommandPublisher {
   private connection?: ChannelModel;
   private channel?: ConfirmChannel;
   private closing = false;
+  private connecting?: Promise<void>;
 
   constructor(private readonly url: string) {}
 
   async connect(): Promise<void> {
     if (this.closing) return;
     const connection = await amqp.connect(this.url);
-    const channel = await connection.createConfirmChannel();
-    await declareGameTopology(channel);
+    let channel: ConfirmChannel;
+    try {
+      channel = await connection.createConfirmChannel();
+      await declareGameTopology(channel);
+    } catch (err) {
+      await connection.close().catch(() => undefined);
+      throw err;
+    }
 
-    connection.on('close', () => {
-      this.channel = undefined;
-      this.connection = undefined;
-    });
-    connection.on('error', () => {
-      this.channel = undefined;
-    });
+    const reset = () => {
+      if (this.connection === connection) {
+        this.channel = undefined;
+        this.connection = undefined;
+      }
+    };
+    connection.on('close', reset);
+    connection.on('error', reset);
+    channel.on('close', reset);
+    channel.on('error', reset);
 
     this.connection = connection;
     this.channel = channel;
@@ -60,34 +73,32 @@ export class RabbitGamePublisher implements GameCommandPublisher {
     return this.channel !== undefined;
   }
 
-  async publish<T extends AdminGameCommandType>(
-    type: T,
-    payload: AdminGamePayload<T>,
-  ): Promise<boolean> {
+  async send(command: AdminGameCommand): Promise<void> {
     if (!this.channel) {
-      try {
-        await this.connect();
-      } catch {
-        return false;
-      }
+      this.connecting ??= this.connect().finally(() => {
+        this.connecting = undefined;
+      });
+      await this.connecting;
     }
     const channel = this.channel;
-    if (!channel) return false;
+    if (!channel) throw new Error('RabbitMQ channel is not available');
 
-    const command = buildGameCommand(type, payload);
-    try {
-      await new Promise<void>((resolve, reject) => {
-        channel.sendToQueue(
-          QUEUES.toGame,
-          Buffer.from(JSON.stringify(command)),
-          { persistent: true, contentType: 'application/json', messageId: command.id },
-          (err) => (err ? reject(err) : resolve()),
-        );
-      });
-      return true;
-    } catch {
-      return false;
-    }
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error('Timed out waiting for the broker confirm')),
+        CONFIRM_TIMEOUT_MS,
+      );
+      channel.sendToQueue(
+        QUEUES.toGame,
+        Buffer.from(JSON.stringify(command)),
+        { persistent: true, contentType: 'application/json', messageId: command.id },
+        (err) => {
+          clearTimeout(timer);
+          if (err) reject(err instanceof Error ? err : new Error(String(err)));
+          else resolve();
+        },
+      );
+    });
   }
 
   async close(): Promise<void> {

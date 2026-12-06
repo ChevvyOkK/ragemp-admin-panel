@@ -5,7 +5,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { GameCommandPublisher } from '../../core/rabbitmq.js';
+import {
+  buildGameCommand,
+  type AdminGameCommandType,
+  type AdminGamePayload,
+} from '../../contract/game-commands.js';
 import { TOKENS } from '../../core/tokens.js';
 import type { AdminPrincipal } from '../auth/auth.types.js';
 import type { ModerationStore, ModerationTarget, MoneyKind } from './moderation.types.js';
@@ -24,7 +28,7 @@ export const MAX_ADMIN_GIVE_AMOUNT = 100_000_000;
 export class ModerationService {
   constructor(
     @Inject(TOKENS.MODERATION_REPO) private readonly store: ModerationStore,
-    @Inject(TOKENS.PUBLISHER) private readonly publisher: GameCommandPublisher,
+    @Inject(TOKENS.OUTBOX_ENABLED) private readonly outboxEnabled: boolean,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -32,19 +36,16 @@ export class ModerationService {
     this.requireLevel(admin, 'kick');
     const target = await this.requireTarget(admin, targetAccountId);
 
-    await this.store.recordAudit({
-      adminAccountId: admin.accountId,
-      action: 'kick',
-      targetAccountId,
-      details: { name: target.character?.fullName ?? target.login, reason, source: 'web_panel' },
-    });
-
-    const queuedToGame = await this.publisher.publish('admin.kick', {
-      accountId: targetAccountId,
-      adminLogin: admin.login,
-      reason,
-    });
-    return { ok: true, queuedToGame };
+    await this.store.kick(
+      {
+        adminAccountId: admin.accountId,
+        action: 'kick',
+        targetAccountId,
+        details: { name: target.character?.fullName ?? target.login, reason, source: 'web_panel' },
+      },
+      this.command('admin.kick', { accountId: targetAccountId, adminLogin: admin.login, reason }),
+    );
+    return { ok: true, queuedToGame: this.outboxEnabled };
   }
 
   async ban(admin: AdminPrincipal, targetAccountId: number, hours: number, reason: string) {
@@ -67,16 +68,15 @@ export class ModerationService {
       targetAccountId,
       reason,
       expiresAt,
+      this.command('admin.ban', {
+        accountId: targetAccountId,
+        adminLogin: admin.login,
+        reason,
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+      }),
     );
 
-    const queuedToGame = await this.publisher.publish('admin.ban', {
-      accountId: targetAccountId,
-      adminLogin: admin.login,
-      reason,
-      expiresAt: expiresAt ? expiresAt.toISOString() : null,
-    });
-
-    return { ok: true, banId, expiresAt, queuedToGame };
+    return { ok: true, banId, expiresAt, queuedToGame: this.outboxEnabled };
   }
 
   async jail(admin: AdminPrincipal, targetAccountId: number, minutes: number, reason: string) {
@@ -102,17 +102,16 @@ export class ModerationService {
       target.character.id,
       minutes,
       reason,
+      this.command('admin.jail', {
+        accountId: targetAccountId,
+        characterId: target.character.id,
+        adminLogin: admin.login,
+        minutes,
+        reason,
+      }),
     );
 
-    const queuedToGame = await this.publisher.publish('admin.jail', {
-      accountId: targetAccountId,
-      characterId: target.character.id,
-      adminLogin: admin.login,
-      minutes,
-      reason,
-    });
-
-    return { ok: true, sentence, queuedToGame };
+    return { ok: true, sentence, queuedToGame: this.outboxEnabled };
   }
 
   async unjail(admin: AdminPrincipal, targetAccountId: number) {
@@ -134,18 +133,17 @@ export class ModerationService {
         },
       },
       target.character.id,
+      this.command('admin.unjail', {
+        accountId: targetAccountId,
+        characterId: target.character.id,
+        adminLogin: admin.login,
+      }),
     );
     if (!released) {
       throw new BadRequestException('Player has no active jail sentence');
     }
 
-    const queuedToGame = await this.publisher.publish('admin.unjail', {
-      accountId: targetAccountId,
-      characterId: target.character.id,
-      adminLogin: admin.login,
-    });
-
-    return { ok: true, queuedToGame };
+    return { ok: true, queuedToGame: this.outboxEnabled };
   }
 
   async giveMoney(admin: AdminPrincipal, targetAccountId: number, kind: MoneyKind, amount: number) {
@@ -177,6 +175,11 @@ export class ModerationService {
     );
 
     return { ok: true, balance };
+  }
+
+  /** Builds the envelope now so its id is fixed before the outbox row is written. */
+  private command<T extends AdminGameCommandType>(type: T, payload: AdminGamePayload<T>) {
+    return this.outboxEnabled ? buildGameCommand(type, payload, undefined, this.now()) : undefined;
   }
 
   private requireLevel(admin: AdminPrincipal, action: keyof typeof ADMIN_COMMAND_LEVELS): void {

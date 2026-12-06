@@ -12,6 +12,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 import { adminGameCommandSchema, QUEUES } from '../../src/contract/game-commands.js';
 import { parseConfig } from '../../src/core/config.js';
+import { TOKENS } from '../../src/core/tokens.js';
+import type { OutboxRelay } from '../../src/modules/outbox/outbox.relay.js';
 import { RabbitGamePublisher } from '../../src/core/rabbitmq.js';
 import { createDb, migrationProvider } from '../../src/db/database.js';
 import type { Database } from '../../src/db/schema.js';
@@ -47,6 +49,8 @@ function cookieFor(accountId: number): string {
 }
 
 async function drainQueue(count: number) {
+  // Commands sit in admin_outbox until the relay runs; the app under test does not start its timer.
+  await app.get<OutboxRelay>(TOKENS.OUTBOX_RELAY).drain();
   const conn = await amqp.connect(amqpUrl);
   const ch = await conn.createChannel();
   const messages: Array<{
@@ -167,6 +171,7 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
 
   beforeEach(async () => {
     for (const table of [
+      'admin_outbox',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',

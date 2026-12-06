@@ -9,14 +9,21 @@ import { applyHttpSettings } from './http-setup.js';
 import { setupDocs } from './openapi/document.js';
 import { RabbitGamePublisher } from './core/rabbitmq.js';
 import { TOKENS } from './core/tokens.js';
+import type { OutboxRelay } from './modules/outbox/outbox.relay.js';
 
 const log = pino({ name: 'ragemp-admin-panel' });
 
 async function bootstrap() {
   const config = parseConfig(process.env);
-  const app = await NestFactory.create(AppModule.register({ config }), {
-    logger: ['error', 'warn'],
-  });
+  const app = await NestFactory.create(
+    AppModule.register({
+      config,
+      relayOptions: { onError: (err) => log.warn({ err }, 'outbox relay pass failed') },
+    }),
+    {
+      logger: ['error', 'warn'],
+    },
+  );
 
   applyHttpSettings(app, config);
   app.use(cookieParser());
@@ -30,9 +37,11 @@ async function bootstrap() {
   const publisher = app.get(TOKENS.PUBLISHER);
   if (publisher instanceof RabbitGamePublisher) {
     publisher.connect().catch((err) => {
-      log.warn({ err }, 'RabbitMQ unavailable at startup; commands will reconnect on publish');
+      log.warn({ err }, 'RabbitMQ unavailable at startup; the outbox relay will keep retrying');
     });
   }
+  // Commands are already durable in admin_outbox; the relay delivers them whenever the broker is up.
+  app.get<OutboxRelay | null>(TOKENS.OUTBOX_RELAY)?.start();
 
   await app.listen(config.PORT);
   log.info({ port: config.PORT }, 'Admin panel API listening');

@@ -1,5 +1,7 @@
 import { sql, type Kysely, type Transaction } from 'kysely';
+import type { AdminGameCommand } from '../../contract/game-commands.js';
 import type { Database } from '../../db/schema.js';
+import { enqueueCommand } from '../outbox/outbox.repository.js';
 import { applyGive } from './balance.js';
 import type {
   AuditInput,
@@ -45,8 +47,11 @@ export class ModerationRepository implements ModerationStore {
     };
   }
 
-  async recordAudit(entry: AuditInput): Promise<void> {
-    await insertAudit(this.db, entry);
+  async kick(entry: AuditInput, command?: AdminGameCommand): Promise<void> {
+    await this.db.transaction().execute(async (trx) => {
+      await insertAudit(trx, entry);
+      if (command) await enqueueCommand(trx, command);
+    });
   }
 
   async ban(
@@ -54,6 +59,7 @@ export class ModerationRepository implements ModerationStore {
     accountId: number,
     reason: string,
     expiresAt: Date | null,
+    command?: AdminGameCommand,
   ): Promise<number> {
     return this.db.transaction().execute(async (trx) => {
       const result = await trx
@@ -66,6 +72,7 @@ export class ModerationRepository implements ModerationStore {
         })
         .executeTakeFirstOrThrow();
       await insertAudit(trx, entry);
+      if (command) await enqueueCommand(trx, command);
       return Number(result.insertId);
     });
   }
@@ -75,6 +82,7 @@ export class ModerationRepository implements ModerationStore {
     characterId: number,
     minutes: number,
     reason: string,
+    command?: AdminGameCommand,
   ): Promise<{ id: number; remainingSeconds: number }> {
     return this.db.transaction().execute(async (trx) => {
       await lockCharacter(trx, characterId);
@@ -92,15 +100,23 @@ export class ModerationRepository implements ModerationStore {
         })
         .executeTakeFirstOrThrow();
       await insertAudit(trx, entry);
+      if (command) await enqueueCommand(trx, command);
       return { id: Number(result.insertId), remainingSeconds };
     });
   }
 
-  async unjail(entry: AuditInput, characterId: number): Promise<boolean> {
+  async unjail(
+    entry: AuditInput,
+    characterId: number,
+    command?: AdminGameCommand,
+  ): Promise<boolean> {
     return this.db.transaction().execute(async (trx) => {
       await lockCharacter(trx, characterId);
       const released = await releaseActiveSentence(trx, characterId);
-      if (released) await insertAudit(trx, entry);
+      if (released) {
+        await insertAudit(trx, entry);
+        if (command) await enqueueCommand(trx, command);
+      }
       return released;
     });
   }

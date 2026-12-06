@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
-import type { GameCommandPublisher } from '../../src/core/rabbitmq.js';
+import { adminGameCommandSchema } from '../../src/contract/game-commands.js';
 import type { AdminPrincipal } from '../../src/modules/auth/auth.types.js';
 import { ModerationService } from '../../src/modules/moderation/moderation.service.js';
 import type {
@@ -8,23 +8,18 @@ import type {
   ModerationTarget,
 } from '../../src/modules/moderation/moderation.types.js';
 
-function createSetup(target?: ModerationTarget) {
+function createSetup(target?: ModerationTarget, outboxEnabled = true) {
   const store: ModerationStore = {
     findTarget: vi.fn(async () => target),
-    recordAudit: vi.fn(async () => undefined),
+    kick: vi.fn(async () => undefined),
     ban: vi.fn(async () => 99),
     jail: vi.fn(async () => ({ id: 12, remainingSeconds: 900 })),
     unjail: vi.fn(async () => true),
     giveMoney: vi.fn(async () => ({ cash: 5000, bank: 10000 })),
   };
-  const publisher: GameCommandPublisher = {
-    publish: vi.fn(async () => true),
-    isConnected: () => true,
-    close: async () => undefined,
-  };
   const fixedNow = new Date('2026-12-01T12:00:00.000Z');
-  const service = new ModerationService(store, publisher, () => fixedNow);
-  return { service, store, publisher };
+  const service = new ModerationService(store, outboxEnabled, () => fixedNow);
+  return { service, store };
 }
 
 const mod: AdminPrincipal = { accountId: 1, login: 'mod1', adminLevel: 1 };
@@ -50,40 +45,49 @@ describe('ModerationService', () => {
     await expect(service.ban(admin, 9, 1, 'test')).rejects.toThrow(ForbiddenException);
   });
 
-  it('publishes RabbitMQ commands on kick, ban, jail, and unjail', async () => {
-    const { service, publisher } = createSetup(playerTarget);
+  it('hands the exact game command to the store, to be written in the same transaction', async () => {
+    const { service, store } = createSetup(playerTarget);
+    const sent = (call: unknown[], index: number) => adminGameCommandSchema.parse(call[index]);
 
-    await service.kick(mod, 50, 'AFK');
-    expect(publisher.publish).toHaveBeenCalledWith('admin.kick', {
-      accountId: 50,
-      adminLogin: 'mod1',
-      reason: 'AFK',
+    const kick = await service.kick(mod, 50, 'AFK');
+    expect(kick.queuedToGame).toBe(true);
+    const kickCmd = sent(vi.mocked(store.kick).mock.calls[0]!, 1);
+    expect(kickCmd).toMatchObject({
+      type: 'admin.kick',
+      at: '2026-12-01T12:00:00.000Z',
+      payload: { accountId: 50, adminLogin: 'mod1', reason: 'AFK' },
     });
 
     const banRes = await service.ban(admin, 50, 12, 'Cheating');
     expect(banRes.banId).toBe(99);
-    expect(publisher.publish).toHaveBeenCalledWith('admin.ban', {
-      accountId: 50,
-      adminLogin: 'admin2',
-      reason: 'Cheating',
-      expiresAt: '2026-12-02T00:00:00.000Z',
+    expect(sent(vi.mocked(store.ban).mock.calls[0]!, 4)).toMatchObject({
+      type: 'admin.ban',
+      payload: {
+        accountId: 50,
+        adminLogin: 'admin2',
+        reason: 'Cheating',
+        expiresAt: '2026-12-02T00:00:00.000Z',
+      },
     });
 
     await service.jail(mod, 50, 15, 'VDM');
-    expect(publisher.publish).toHaveBeenCalledWith('admin.jail', {
-      accountId: 50,
-      characterId: 10,
-      adminLogin: 'mod1',
-      minutes: 15,
-      reason: 'VDM',
+    expect(sent(vi.mocked(store.jail).mock.calls[0]!, 4)).toMatchObject({
+      type: 'admin.jail',
+      payload: { accountId: 50, characterId: 10, adminLogin: 'mod1', minutes: 15, reason: 'VDM' },
     });
 
     await service.unjail(mod, 50);
-    expect(publisher.publish).toHaveBeenCalledWith('admin.unjail', {
-      accountId: 50,
-      characterId: 10,
-      adminLogin: 'mod1',
+    expect(sent(vi.mocked(store.unjail).mock.calls[0]!, 2)).toMatchObject({
+      type: 'admin.unjail',
+      payload: { accountId: 50, characterId: 10, adminLogin: 'mod1' },
     });
+  });
+
+  it('writes no command and reports queuedToGame=false when no broker is configured', async () => {
+    const { service, store } = createSetup(playerTarget, false);
+    const res = await service.kick(mod, 50, 'AFK');
+    expect(res.queuedToGame).toBe(false);
+    expect(vi.mocked(store.kick).mock.calls[0]![1]).toBeUndefined();
   });
 
   it('validates givemoney bounds and delegates to atomic store', async () => {
@@ -101,7 +105,7 @@ describe('ModerationService', () => {
       adminLevel: chief.adminLevel,
       character: { id: 77, fullName: 'Chief Self', cash: 1, bank: 1 },
     };
-    const { service, store, publisher } = createSetup(self);
+    const { service, store } = createSetup(self);
 
     await expect(service.kick(chief, chief.accountId, 'oops')).rejects.toThrow(ForbiddenException);
     await expect(service.ban(chief, chief.accountId, 1, 'oops')).rejects.toThrow(
@@ -111,8 +115,7 @@ describe('ModerationService', () => {
       ForbiddenException,
     );
     expect(store.ban).not.toHaveBeenCalled();
-    expect(store.recordAudit).not.toHaveBeenCalled();
-    expect(publisher.publish).not.toHaveBeenCalled();
+    expect(store.kick).not.toHaveBeenCalled();
 
     await expect(service.giveMoney(chief, chief.accountId, 'cash', 10)).resolves.toMatchObject({
       ok: true,

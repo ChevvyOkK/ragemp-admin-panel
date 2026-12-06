@@ -204,10 +204,45 @@ const schemaMigration: Migration = {
   },
 };
 
+const outboxMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    await db.schema
+      .createTable('admin_outbox')
+      .ifNotExists()
+      .addColumn('id', 'bigint', (col) => col.unsigned().autoIncrement().primaryKey())
+      .addColumn('message_id', 'char(36)', (col) => col.notNull().unique())
+      .addColumn('type', 'varchar(32)', (col) => col.notNull())
+      .addColumn('body', 'json', (col) => col.notNull())
+      .addColumn('attempts', 'integer', (col) => col.unsigned().notNull().defaultTo(0))
+      .addColumn('next_attempt_at', sql`datetime(6)`, (col) =>
+        col.notNull().defaultTo(sql`CURRENT_TIMESTAMP(6)`),
+      )
+      .addColumn('last_error', 'varchar(255)')
+      .addColumn('created_at', sql`datetime(6)`, (col) =>
+        col.notNull().defaultTo(sql`CURRENT_TIMESTAMP(6)`),
+      )
+      .addColumn('published_at', sql`datetime(6)`)
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    // The relay scans "unpublished and due" rows in id order.
+    await db.schema
+      .createIndex('admin_outbox_pending_idx')
+      .on('admin_outbox')
+      .columns(['published_at', 'next_attempt_at', 'id'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('admin_outbox').ifExists().execute();
+  },
+};
+
 export const migrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       '2026-12-01-01-ragemp-schema': schemaMigration,
+      '2026-12-06-01-admin-outbox': outboxMigration,
     };
   },
 };

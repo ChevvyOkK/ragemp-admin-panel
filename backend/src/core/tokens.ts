@@ -8,4 +8,6 @@ export const TOKENS = {
   ECONOMY_REPO: Symbol('ECONOMY_REPO'),
   AUDIT_REPO: Symbol('AUDIT_REPO'),
   RATE_LIMITER: Symbol('RATE_LIMITER'),
+  OUTBOX_ENABLED: Symbol('OUTBOX_ENABLED'),
+  OUTBOX_RELAY: Symbol('OUTBOX_RELAY'),
 } as const;

@@ -6,7 +6,6 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
-import { noopPublisher } from '../../src/core/rabbitmq.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { AuditController } from '../../src/modules/audit/audit.controller.js';
@@ -47,7 +46,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
       ],
       providers: [
         { provide: TOKENS.CONFIG, useValue: config },
-        { provide: TOKENS.PUBLISHER, useValue: noopPublisher },
+        { provide: TOKENS.OUTBOX_ENABLED, useValue: false },
         { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
         {
           provide: TOKENS.AUTH_REPO,
@@ -72,7 +71,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
               adminLevel: 0,
               character: { id: 10, fullName: 'Bob Test', cash: 100, bank: 500 },
             })),
-            recordAudit: vi.fn(async () => undefined),
+            kick: vi.fn(async () => undefined),
             ban: vi.fn(async () => 1),
             jail: vi.fn(async () => ({ id: 1, remainingSeconds: 600 })),
             unjail: vi.fn(async () => true),
