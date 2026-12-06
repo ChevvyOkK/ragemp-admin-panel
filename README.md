@@ -1,159 +1,154 @@
-<div align="center">
+English · [Русский](README.ru.md)
 
 # RAGE MP Admin Panel
 
-**Веб-панель администрирования для RAGE MP RP-сервера: NestJS, Kysely (MariaDB), RabbitMQ, Vue 3.**
+**A web administration panel for a RAGE MP RP server: NestJS, Kysely (MariaDB), RabbitMQ, Vue 3.**
 
 [![CI](https://github.com/ChevvyOkK/ragemp-admin-panel/actions/workflows/ci.yml/badge.svg)](https://github.com/ChevvyOkK/ragemp-admin-panel/actions/workflows/ci.yml)
-![NestJS](https://img.shields.io/badge/NestJS-11-E0234E?logo=nestjs&logoColor=white)
-![Vue](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)
-![MariaDB](https://img.shields.io/badge/MariaDB-Kysely-003545?logo=mariadb&logoColor=white)
-![RabbitMQ](https://img.shields.io/badge/RabbitMQ-amqplib-ff6600?logo=rabbitmq&logoColor=white)
-![OpenAPI](https://img.shields.io/badge/OpenAPI-3.0-6BA539?logo=openapiinitiative&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
-</div>
+A web panel on top of the database of the game server [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server). It lets admins search for players, view a dossier (character, inventory, money journal, bans, jail, anticheat alerts), issue punishments with the command delivered to the game through RabbitMQ, and monitor the economy through `money_transactions`.
 
-Веб-панель поверх базы данных игрового сервера [ragemp-rp-server](https://github.com/ChevvyOkK/ragemp-rp-server). Позволяет искать игроков, просматривать досье (персонаж, инвентарь, журнал денег, баны, тюрьма, алерты античита), выдавать наказания с доставкой команды в игру через RabbitMQ и контролировать экономику по `money_transactions`.
+Stack: NestJS 11, Vue 3, TypeScript 5.9, MariaDB (Kysely), RabbitMQ (amqplib), OpenAPI 3.0. License: MIT.
 
-## Содержание
+The documents under `docs/` (audit, ADR, interview notes) are written in Russian.
 
-- [Скриншоты](#скриншоты)
-- [Возможности](#возможности)
-- [Архитектура](#архитектура)
-- [Связь с ragemp-rp-server](#связь-с-ragemp-rp-server)
-- [Роли и права (RBAC)](#роли-и-права-rbac)
+## Contents
+
+- [Screenshots](#screenshots)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Link to ragemp-rp-server](#link-to-ragemp-rp-server)
+- [Roles and permissions (RBAC)](#roles-and-permissions-rbac)
 - [API](#api)
-- [Установка и запуск](#установка-и-запуск)
-- [Тесты](#тесты)
+- [Setup and running](#setup-and-running)
+- [Tests](#tests)
 - [Engineering Decisions](#engineering-decisions)
 - [Known Limitations](#known-limitations)
-- [Документация](#документация)
+- [Documentation](#documentation)
 
-## Скриншоты
+## Screenshots
 
-Снимки сделаны Playwright-сценарием (`npm run e2e:screenshots -w frontend`) на моках API, поэтому данные демонстрационные.
+The screenshots were taken by a Playwright scenario (`npm run e2e:screenshots -w frontend`) on API mocks, so the data is for demonstration.
 
-|                      Вход                       |                    Экономика                     |
-| :---------------------------------------------: | :----------------------------------------------: |
-|     ![Вход](docs/screenshots/01-login.png)      |  ![Экономика](docs/screenshots/02-economy.png)   |
-|                **Поиск игрока**                 |               **Карточка игрока**                |
-| ![Поиск](docs/screenshots/03-player-search.png) | ![Карточка](docs/screenshots/04-player-card.png) |
+|                      Login                       |                   Economy                    |
+| :----------------------------------------------: | :------------------------------------------: |
+|     ![Login](docs/screenshots/01-login.png)      | ![Economy](docs/screenshots/02-economy.png)  |
+|                **Player search**                 |               **Player card**                |
+| ![Search](docs/screenshots/03-player-search.png) | ![Card](docs/screenshots/04-player-card.png) |
 
-Карточка игрока после выдачи бана (сообщение об отправке в RabbitMQ, активное наказание, история):
+The player card after a ban is issued (a message about sending to RabbitMQ, the active punishment, the history):
 
-![Бан выдан](docs/screenshots/05-ban-issued.png)
+![Ban issued](docs/screenshots/05-ban-issued.png)
 
-## Возможности
+## Features
 
-- **Авторизация и RBAC:** вход по логину и паролю из `accounts` (`bcrypt`), JWT в `httpOnly`-cookie, актуальный `admin_level` читается из БД на каждом запросе, поэтому разжалованный администратор теряет доступ сразу, не дожидаясь истечения токена.
-- **Карточка игрока:** поиск по логину, имени персонажа, Discord или ID; балансы, 20 слотов инвентаря, последние 50 записей `money_transactions`, история банов и тюрьмы, алерты античита.
-- **Санкции и выдача денег:** `kick`, `ban`, `jail`, `unjail`, `givemoney`. Изменение данных и запись в `admin_audit` идут в одной транзакции MariaDB; `givemoney` блокирует строку персонажа через `SELECT ... FOR UPDATE`, пишет в `money_transactions` и не даёт переполнить `INT UNSIGNED`.
-- **Команды в игру через RabbitMQ и transactional outbox:** `admin.kick`, `admin.ban`, `admin.jail`, `admin.unjail` пишутся в `admin_outbox` в той же транзакции, что санкция и аудит; relay (`FOR UPDATE SKIP LOCKED`, publisher confirms, повторы с задержкой) публикует их в очередь `game.inbox` с `persistent` и общим `dead-letters` exchange. Контракт сообщений не менялся. `givemoney` не отправляет команду в игру: в контракте для неё нет типа сообщения, баланс меняется в БД.
-- **Дашборд экономики:** денежная масса (`cash + bank`), потоки по причинам за 24ч / 7д / 30д, топ доходов, живая сверка балансов персонажей с суммой журнала и поиск всплесков дохода.
-- **Аудит:** журнал всех действий администраторов с фильтрами и лента алертов античита. Отказы (недостаточный уровень, цель равного или высшего уровня, самонаказание) и неудачные входы пишутся отдельно в `admin_security_events` (логин, адрес, шаблон маршрута, причина; пароль никогда) и доступны уровню 3 на `GET /api/audit/security`.
-- **Выход отзывает токен:** у JWT есть `jti`; `logout` кладёт его в таблицу `revoked_tokens` до истечения срока, guard отклоняет токены из списка и токены без `jti`.
-- **Заголовки безопасности:** `helmet` на API (CSP `default-src 'none'`, на `/docs` только то, что нужно Swagger UI), строгий CSP в `index.html` продакшен-сборки Vue (без inline-кода и `eval`).
+- **Authentication and RBAC:** login by login and password from `accounts` (`bcrypt`), a JWT in an `httpOnly` cookie, and the current `admin_level` is read from the database on every request, so a demoted administrator loses access at once without waiting for the token to expire.
+- **Player card:** search by login, character name, Discord or ID; balances, 20 inventory slots, the last 50 `money_transactions` entries, ban and jail history, anticheat alerts.
+- **Sanctions and giving money:** `kick`, `ban`, `jail`, `unjail`, `givemoney`. The data change and the write to `admin_audit` are in one MariaDB transaction; `givemoney` locks the character row through `SELECT ... FOR UPDATE`, writes to `money_transactions` and does not allow `INT UNSIGNED` to overflow.
+- **Commands to the game through RabbitMQ and a transactional outbox:** `admin.kick`, `admin.ban`, `admin.jail`, `admin.unjail` are written to `admin_outbox` in the same transaction as the sanction and the audit; the relay (`FOR UPDATE SKIP LOCKED`, publisher confirms, retries with a delay) publishes them to the `game.inbox` queue with `persistent` and a shared `dead-letters` exchange. The message contract did not change. `givemoney` does not send a command to the game: the contract has no message type for it, and the balance is changed in the database.
+- **Economy dashboard:** money supply (`cash + bank`), flows by reason for 24h / 7d / 30d, top earners, a live reconciliation of character balances against the sum of the journal, and a search for income spikes.
+- **Audit:** a journal of all administrator actions with filters, and a feed of anticheat alerts. Refusals (insufficient level, a target of equal or higher level, self-punishment) and failed logins are written separately to `admin_security_events` (login, address, route pattern, reason; never the password) and are available to level 3 at `GET /api/audit/security`.
+- **Logout revokes the token:** the JWT has a `jti`; `logout` puts it into the `revoked_tokens` table until it expires, and the guard rejects tokens from the list and tokens without a `jti`.
+- **Security headers:** `helmet` on the API (CSP `default-src 'none'`, and on `/docs` only what Swagger UI needs), a strict CSP in the `index.html` of the production Vue build (no inline code and no `eval`).
 
-## Архитектура
+## Architecture
 
 ```mermaid
 flowchart LR
-  UI["Vue 3 + Vite<br/>веб-панель"] -->|"/api/* (JWT httpOnly cookie)"| API["NestJS API<br/>Swagger на /docs"]
-  API -->|"Kysely (без ORM)"| DB[("MariaDB 11.4<br/>общая БД с игрой")]
-  API -->|"admin_outbox (та же транзакция)"| DB
+  UI["Vue 3 + Vite<br/>web panel"] -->|"/api/* (JWT httpOnly cookie)"| API["NestJS API<br/>Swagger at /docs"]
+  API -->|"Kysely (no ORM)"| DB[("MariaDB 11.4<br/>database shared with the game")]
+  API -->|"admin_outbox (same transaction)"| DB
   API -->|"relay: game.inbox<br/>admin.kick / ban / jail / unjail"| MQ{{"RabbitMQ"}}
   MQ --> Game["ragemp-rp-server"]
-  Game -->|"пишет accounts, characters,<br/>money_transactions, anticheat_alerts"| DB
+  Game -->|"writes accounts, characters,<br/>money_transactions, anticheat_alerts"| DB
 ```
 
-Внутри backend модули разделены на контроллер (HTTP и валидация `zod`), сервис (правила и RBAC) и репозиторий (Kysely); сервисы зависят от интерфейсов хранилищ, поэтому юнит-тесты работают без БД.
+Inside the backend the modules are split into a controller (HTTP and `zod` validation), a service (rules and RBAC) and a repository (Kysely); the services depend on storage interfaces, so the unit tests work without a database.
 
-## Связь с ragemp-rp-server
+## Link to ragemp-rp-server
 
-Панель не имеет собственной схемы: она использует таблицы игрового сервера (`accounts`, `characters`, `inventory_items`, `bans`, `jail_sentences`, `money_transactions`, `anticheat_alerts`, `admin_audit`) и ту же MariaDB. Миграция в `backend/src/db/database.ts` повторяет схему игры, чтобы интеграционные тесты и локальная разработка не требовали запущенного игрового сервера.
+The panel has no schema of its own: it uses the tables of the game server (`accounts`, `characters`, `inventory_items`, `bans`, `jail_sentences`, `money_transactions`, `anticheat_alerts`, `admin_audit`) and the same MariaDB. The migration in `backend/src/db/database.ts` repeats the game schema so that the integration tests and local development do not need a running game server.
 
-Команды в игру идут через очередь `game.inbox`. Контракт (`backend/src/contract/game-commands.ts`, `zod`) зеркалит ручные валидаторы `parseToGame` в `ragemp-rp-server` (`src/server/modules/bridge/bridge.messages.ts`): конверт `{ id: uuid, type, at: ISO, payload }`, `reason` до 200 символов, `adminLogin` до 64, `minutes` 1..1440, `expiresAt` в формате ISO или `null`. Топология очереди (`game.inbox` с `deadLetterExchange: dead-letters`) объявляется с теми же аргументами, иначе брокер ответит `PRECONDITION_FAILED`.
+Commands to the game go through the `game.inbox` queue. The contract (`backend/src/contract/game-commands.ts`, `zod`) mirrors the hand-written `parseToGame` validators in `ragemp-rp-server` (`src/server/modules/bridge/bridge.messages.ts`): an envelope `{ id: uuid, type, at: ISO, payload }`, `reason` up to 200 characters, `adminLogin` up to 64, `minutes` 1..1440, `expiresAt` in ISO format or `null`. The queue topology (`game.inbox` with `deadLetterExchange: dead-letters`) is declared with the same arguments, otherwise the broker answers `PRECONDITION_FAILED`.
 
-## Роли и права (RBAC)
+## Roles and permissions (RBAC)
 
-Уровни совпадают с игровыми `COMMAND_LEVELS`. Матрица «уровень × эндпоинт» (10 эндпоинтов × 4 уровня) проверяется интеграционными тестами на реальной БД.
+The levels match the game's `COMMAND_LEVELS`. The "level × endpoint" matrix (10 endpoints × 4 levels) is checked by integration tests on a real database.
 
-| Действие                                             | Эндпоинт                                   | 0 (игрок) |  1  |  2  |  3  |
-| ---------------------------------------------------- | ------------------------------------------ | :-------: | :-: | :-: | :-: |
-| Просмотр: игроки, карточка, экономика, аудит, алерты | `GET /api/players`, `/api/economy`, ...    |    403    | да  | да  | да  |
-| Kick, Jail, Unjail                                   | `POST /api/players/:id/{kick,jail,unjail}` |    403    | да  | да  | да  |
-| Ban                                                  | `POST /api/players/:id/ban`                |    403    | 403 | да  | да  |
-| Givemoney                                            | `POST /api/players/:id/givemoney`          |    403    | 403 | 403 | да  |
+| Action                                      | Endpoint                                   | 0 (player) |  1  |  2  |  3  |
+| ------------------------------------------- | ------------------------------------------ | :--------: | :-: | :-: | :-: |
+| View: players, card, economy, audit, alerts | `GET /api/players`, `/api/economy`, ...    |    403     | yes | yes | yes |
+| Kick, Jail, Unjail                          | `POST /api/players/:id/{kick,jail,unjail}` |    403     | yes | yes | yes |
+| Ban                                         | `POST /api/players/:id/ban`                |    403     | 403 | yes | yes |
+| Givemoney                                   | `POST /api/players/:id/givemoney`          |    403     | 403 | 403 | yes |
 
-Дополнительные правила: нельзя применять `kick`/`ban`/`jail` к администратору равного или более высокого уровня и к самому себе; аккаунт уровня 0 не может войти в панель вовсе.
+Additional rules: `kick`/`ban`/`jail` cannot be applied to an administrator of equal or higher level or to oneself; a level 0 account cannot log in to the panel at all.
 
 ## API
 
-Интерактивная документация (Swagger UI) доступна на `/docs` запущенного backend (по умолчанию `http://localhost:4000/docs`), сырой документ на `/docs/openapi.json`. Статический экспорт лежит в [docs/openapi.json](docs/openapi.json); CI пересобирает его командой `npm run openapi:export` и падает, если файл в репозитории устарел. Тела запросов в документе генерируются из тех же `zod`-схем, которые их валидируют.
+Interactive documentation (Swagger UI) is available at `/docs` of a running backend (by default `http://localhost:4000/docs`), and the raw document at `/docs/openapi.json`. A static export is in [docs/openapi.json](docs/openapi.json); CI rebuilds it with `npm run openapi:export` and fails if the file in the repository is out of date. The request bodies in the document are generated from the same `zod` schemas that validate them.
 
-## Установка и запуск
+## Setup and running
 
-Требуется Node.js 22.12+, MariaDB 11.4 и RabbitMQ (удобно через `docker compose`).
+You need Node.js 22.12+, MariaDB 11.4 and RabbitMQ (convenient through `docker compose`).
 
 ```bash
 cp .env.example .env
-docker compose up -d            # MariaDB и RabbitMQ
+docker compose up -d            # MariaDB and RabbitMQ
 npm ci
 npm run migrate
-SEED_ADMIN_PASSWORD='ваш-пароль-от-10-символов' npm run seed:admin   # без пароля будет сгенерирован случайный
-npm run dev:backend             # http://localhost:4000, документация на /docs
+SEED_ADMIN_PASSWORD='your-password-of-10-characters' npm run seed:admin   # without a password a random one is generated
+npm run dev:backend             # http://localhost:4000, documentation at /docs
 npm run dev:frontend            # http://localhost:5173
 ```
 
-Ключевые переменные окружения (полный список в `.env.example`):
+Key environment variables (the full list is in `.env.example`):
 
-| Переменная                        | Назначение                                                                                                                                                                    |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JWT_SECRET`                      | Секрет подписи (минимум 32 символа). При `NODE_ENV=production` значение по умолчанию не принимается                                                                           |
-| `NODE_ENV`                        | `production` включает флаг `Secure` у cookie                                                                                                                                  |
-| `TRUST_PROXY`                     | Число доверенных reverse-proxy; нужно, чтобы лимитер входа видел реальный IP клиента                                                                                          |
-| `AMQP_URL`                        | Если не задан, команды не пишутся в outbox и не публикуются, API отвечает `queuedToGame: false`; если задан, `queuedToGame: true` значит «команда надёжно сохранена в outbox» |
-| `ECONOMY_RECONCILE_CACHE_SECONDS` | Сколько секунд дашборд переиспользует результат сверки баланса с журналом (60 по умолчанию, `0` отключает кэш)                                                                |
+| Variable                          | Purpose                                                                                                                                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JWT_SECRET`                      | Signing secret (at least 32 characters). With `NODE_ENV=production` the default value is not accepted                                                                                        |
+| `NODE_ENV`                        | `production` turns on the `Secure` flag of the cookie                                                                                                                                        |
+| `TRUST_PROXY`                     | The number of trusted reverse proxies; needed so that the login limiter sees the real client IP                                                                                              |
+| `AMQP_URL`                        | If not set, commands are not written to the outbox or published, and the API answers `queuedToGame: false`; if set, `queuedToGame: true` means "the command is reliably saved in the outbox" |
+| `ECONOMY_RECONCILE_CACHE_SECONDS` | For how many seconds the dashboard reuses the result of reconciling balances with the journal (60 by default, `0` turns the cache off)                                                       |
 
-## Тесты
+## Tests
 
-Реальные числа последнего прогона:
+Real numbers from the last run:
 
-| Команда                        | Что проверяет                                                                                                                                                                                                                                                                                                                                                                                                  | Тестов |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -----: |
-| `npm test` (backend)           | Юнит: сервисы, `AdminAuthGuard`, лимитер, конфиг, контракт сообщений, переполнение баланса, отзыв токена, журнал отказов, security-заголовки, TTL-кэш, OpenAPI-документ, HTTP-маршрутизация через `supertest` на заглушках репозиториев                                                                                                                                                                        |     60 |
-| `npm test` (frontend)          | Vue-компоненты, форматтеры (`vitest`, `jsdom`) и сборка продакшен-бандла с проверкой CSP                                                                                                                                                                                                                                                                                                                       |      4 |
-| `npm run test:integration`     | MariaDB 11.4 и RabbitMQ в service-контейнерах CI: логин и cookie, матрица RBAC, аудит на каждое действие, контракт команд в `game.inbox`, запросы дашборда экономики на посеянных `money_transactions`, конкурентный `givemoney`, outbox (брокер недоступен, откат транзакции, параллельные relay без дублей), отзыв токена при выходе, журнал отказов и неудачных входов, корректность и кэш сверки экономики |     69 |
-| `npm run e2e -w frontend`      | Playwright (Chromium): вход, поиск игрока, карточка, выдача бана; ошибка 403 от API (API замокан через `page.route`)                                                                                                                                                                                                                                                                                           |      2 |
-| `npm run e2e:real -w frontend` | Playwright без моков: реальный API, MariaDB, RabbitMQ и продакшен-сборка Vue с CSP: неверный и верный вход, поиск, бан, строка в аудите, отсутствие CSP-нарушений                                                                                                                                                                                                                                              |      1 |
+| Command                        | What it checks                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Tests |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----: |
+| `npm test` (backend)           | Unit: services, `AdminAuthGuard`, the limiter, config, the message contract, balance overflow, token revocation, the refusal journal, security headers, the TTL cache, the OpenAPI document, HTTP routing through `supertest` on repository stubs                                                                                                                                                                                                                     |    60 |
+| `npm test` (frontend)          | Vue components, formatters (`vitest`, `jsdom`) and the build of the production bundle with a CSP check                                                                                                                                                                                                                                                                                                                                                                |     4 |
+| `npm run test:integration`     | MariaDB 11.4 and RabbitMQ in CI service containers: login and cookie, the RBAC matrix, an audit entry for every action, the command contract in `game.inbox`, economy dashboard queries on seeded `money_transactions`, concurrent `givemoney`, the outbox (broker unavailable, transaction rollback, parallel relays without duplicates), token revocation on logout, the journal of refusals and failed logins, correctness and cache of the economy reconciliation |    69 |
+| `npm run e2e -w frontend`      | Playwright (Chromium): login, player search, the card, issuing a ban; a 403 error from the API (the API is mocked through `page.route`)                                                                                                                                                                                                                                                                                                                               |     2 |
+| `npm run e2e:real -w frontend` | Playwright without mocks: the real API, MariaDB, RabbitMQ and the production Vue build with the CSP: a wrong and a correct login, search, a ban, a row in the audit, no CSP violations                                                                                                                                                                                                                                                                                |     1 |
 
-Прочее: `npm run lint`, `npm run format:check`, `npm run typecheck` (`tsc` и `vue-tsc`), `npm run build`. Интеграционные тесты запускаются только в CI (локально Docker не используется): четыре задачи GitHub Actions `check`, `integration`, `e2e`, `e2e-real`.
+Other: `npm run lint`, `npm run format:check`, `npm run typecheck` (`tsc` and `vue-tsc`), `npm run build`. The integration tests run only in CI (Docker is not used locally): four GitHub Actions jobs `check`, `integration`, `e2e`, `e2e-real`.
 
 ## Engineering Decisions
 
-- **Kysely вместо ORM.** Нужен точный контроль над `SELECT ... FOR UPDATE`, агрегатами по журналу денег и отсутствие неявных миграций поверх схемы, которой владеет игра.
-- **`admin_level` читается из БД на каждый запрос.** JWT хранит только `sub`; права берутся из таблицы, поэтому понижение вступает в силу мгновенно. Цена: один лёгкий запрос по первичному ключу на вызов.
-- **Изменение, аудит и команда в игру в одной транзакции.** Невозможно получить бан или выдачу денег без записи в `admin_audit`, а команда в игру не теряется при падении брокера или процесса: она лежит в `admin_outbox`, пока relay не получит confirm. Доставка at-least-once (повтор возможен при падении между confirm и коммитом), `id` конверта стабилен, потребитель может дедуплицировать. Relay работает в `READ COMMITTED`, чтобы вставки обработчиков запросов не ждали его блокировок.
-- **Сверка экономики:** покрывающие индексы и кэш результата вместо полного `JOIN` на каждый запрос, обоснование в [ADR 0001](docs/adr/0001-economy-reconciliation.md).
-- **Один источник валидации.** `zod`-схемы проверяют вход и порождают JSON Schema для OpenAPI; тот же подход применён к контракту сообщений игры.
-- **Лимитер входа с двумя корзинами:** `IP+логин` против перебора пароля и отдельный потолок на IP против password spraying; ключи вытесняются по окну, чтобы случайные логины не раздували память.
-- **Безопасные значения по умолчанию.** В продакшене нельзя стартовать с дефолтным секретом JWT, `seed:admin` не знает фиксированного пароля, cookie получает `Secure`, алгоритм JWT зафиксирован как `HS256`.
-- **Тесты слоями.** Юнит-тесты быстрые и без БД; интеграционные ходят через настоящий HTTP на живых MariaDB и RabbitMQ; E2E на моках проверяет интерфейс, один сценарий на реальном backend проверяет связку целиком. Результаты аудита кода и исправления описаны в [docs/audit.md](docs/audit.md).
+- **Kysely instead of an ORM.** I need exact control over `SELECT ... FOR UPDATE`, aggregates over the money journal, and no implicit migrations on top of a schema that the game owns.
+- **`admin_level` is read from the database on every request.** The JWT holds only `sub`; permissions come from the table, so a demotion takes effect at once. The cost: one light primary-key query per call.
+- **The change, the audit and the command to the game in one transaction.** It is impossible to get a ban or a money grant without an entry in `admin_audit`, and a command to the game is not lost when the broker or the process fails: it sits in `admin_outbox` until the relay gets a confirm. Delivery is at-least-once (a repeat is possible if the process fails between the confirm and the commit), the envelope `id` is stable, and the consumer can deduplicate. The relay works in `READ COMMITTED` so that inserts from request handlers do not wait on its locks.
+- **Economy reconciliation:** covering indexes and a cached result instead of a full `JOIN` on every request, the rationale is in [ADR 0001](docs/adr/0001-economy-reconciliation.md) (in Russian).
+- **One source of validation.** `zod` schemas validate input and produce the JSON Schema for OpenAPI; the same approach is applied to the game message contract.
+- **A login limiter with two buckets:** `IP+login` against password brute force and a separate ceiling per IP against password spraying; keys are evicted by a window so that random logins do not inflate memory.
+- **Safe defaults.** In production you cannot start with the default JWT secret, `seed:admin` knows no fixed password, the cookie gets `Secure`, and the JWT algorithm is fixed as `HS256`.
+- **Tests in layers.** Unit tests are fast and need no database; integration tests go through real HTTP on live MariaDB and RabbitMQ; the mocked E2E checks the interface, and one scenario on the real backend checks the whole chain. The results of the code audit and the fixes are described in [docs/audit.md](docs/audit.md) (in Russian).
 
 ## Known Limitations
 
-- Outbox: доставка at-least-once (повтор возможен при падении процесса между confirm брокера и коммитом), порядок гарантирован только при одном relay; опубликованные строки `admin_outbox` не удаляются автоматически, повторы идут с задержкой до 60 с без лимита числа попыток. Устаревшая команда (кик спустя часы простоя брокера) будет доставлена.
-- Можно выдать несколько активных банов одному аккаунту; читатели берут самый свежий.
-- Список отозванных токенов лежит в MariaDB: каждый запрос делает ещё одну выборку по первичному ключу `jti`. Нет ротации ключей JWT и отзыва всех сессий аккаунта одним действием.
-- CSP продакшен-сборки Vue задан `<meta>`-тегом; `frame-ancestors` в `<meta>` не работает, его должен отправлять сервер, раздающий статику. Панель рассчитана на развёртывание за доверенным reverse-proxy.
-- Кэш сверки экономики живёт в памяти процесса и устаревает до `ECONOMY_RECONCILE_CACHE_SECONDS`; индексы по `money_transactions` панель создаёт своей миграцией, но таблицей владеет игра. Замеры на больших объёмах не проводились (см. [ADR 0001](docs/adr/0001-economy-reconciliation.md)).
-- Сквозной E2E на реальном backend один (вход, поиск, бан, запись в аудите); доставку команды из outbox в `game.inbox` проверяют интеграционные тесты, а не браузерный сценарий. Скриншоты в README сняты на моках.
+- Outbox: delivery is at-least-once (a repeat is possible if the process fails between the broker confirm and the commit), and order is guaranteed only with one relay; published `admin_outbox` rows are not deleted automatically, and retries go with a delay of up to 60 s with no limit on the number of attempts. A stale command (a kick after hours of broker downtime) will be delivered.
+- Several active bans can be issued to one account; the readers take the latest.
+- The list of revoked tokens is in MariaDB: every request makes one more lookup by the `jti` primary key. There is no JWT key rotation and no revoking all sessions of an account in one action.
+- The CSP of the production Vue build is set by a `<meta>` tag; `frame-ancestors` does not work in `<meta>`, and the server that serves the static files must send it. The panel is meant to be deployed behind a trusted reverse proxy.
+- The economy reconciliation cache lives in process memory and goes stale for up to `ECONOMY_RECONCILE_CACHE_SECONDS`; the panel creates the indexes on `money_transactions` with its own migration, but the table is owned by the game. Measurements at large volumes were not made (see [ADR 0001](docs/adr/0001-economy-reconciliation.md)).
+- There is one end-to-end E2E on the real backend (login, search, ban, an audit entry); delivery of a command from the outbox to `game.inbox` is checked by integration tests, not by the browser scenario. The screenshots in the README were taken on mocks.
 
-## Документация
+## Documentation
 
-- [docs/audit.md](docs/audit.md) — аудит: найденные ошибки, риски и что исправлено.
-- [docs/openapi.json](docs/openapi.json) — OpenAPI-описание API.
-- [docs/adr/0001-economy-reconciliation.md](docs/adr/0001-economy-reconciliation.md) — ADR: индексы и кэш сверки экономики.
-- [docs/interview-notes.md](docs/interview-notes.md) — разбор архитектурных решений к собеседованию.
+- [docs/audit.md](docs/audit.md) (in Russian): the audit: the errors found, the risks and what was fixed.
+- [docs/openapi.json](docs/openapi.json): the OpenAPI description of the API.
+- [docs/adr/0001-economy-reconciliation.md](docs/adr/0001-economy-reconciliation.md) (in Russian): ADR: indexes and cache of the economy reconciliation.
+- [docs/interview-notes.md](docs/interview-notes.md) (in Russian): a walk through the architectural decisions for an interview.
