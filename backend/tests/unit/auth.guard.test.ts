@@ -8,6 +8,7 @@ import {
   MIN_ADMIN_LEVEL_KEY,
   type AuthedRequest,
 } from '../../src/modules/auth/auth.guard.js';
+import { MemorySecurityLog } from './memory-denylist.js';
 import type { AuthService } from '../../src/modules/auth/auth.service.js';
 import type { AdminPrincipal } from '../../src/modules/auth/auth.types.js';
 
@@ -22,7 +23,8 @@ function setup(requiredLevel: number | undefined, principal?: AdminPrincipal) {
   class Controller {}
   if (requiredLevel !== undefined)
     Reflect.defineMetadata(MIN_ADMIN_LEVEL_KEY, requiredLevel, handler);
-  const guard = new AdminAuthGuard(authService, new Reflector());
+  const securityLog = new MemorySecurityLog();
+  const guard = new AdminAuthGuard(authService, new Reflector(), securityLog);
 
   const run = (req: Partial<AuthedRequest>) => {
     const ctx = {
@@ -32,7 +34,7 @@ function setup(requiredLevel: number | undefined, principal?: AdminPrincipal) {
     } as unknown as ExecutionContext;
     return guard.canActivate(ctx);
   };
-  return { guard, authService, run };
+  return { guard, authService, run, securityLog };
 }
 
 const level = (n: number): AdminPrincipal => ({ accountId: 1, login: 'a', adminLevel: n });
@@ -96,5 +98,35 @@ describe('AdminAuthGuard', () => {
     await expect(run({ headers: {}, cookies: { [ADMIN_COOKIE_NAME]: 'x' } })).rejects.toThrow(
       UnauthorizedException,
     );
+  });
+
+  it('records a denied action with the route pattern and target, not the raw URL', async () => {
+    const { run, securityLog } = setup(2, { accountId: 7, login: 'mod', adminLevel: 1 });
+    await expect(
+      run({
+        method: 'POST',
+        route: { path: '/api/players/:accountId/ban' },
+        params: { accountId: '42' },
+        ip: '203.0.113.5',
+        headers: {},
+        cookies: { [ADMIN_COOKIE_NAME]: 't' },
+      } as unknown as Partial<AuthedRequest>),
+    ).rejects.toThrow(ForbiddenException);
+    expect(securityLog.events).toEqual([
+      {
+        kind: 'action_denied',
+        adminAccountId: 7,
+        ip: '203.0.113.5',
+        action: 'POST /api/players/:accountId/ban',
+        targetAccountId: 42,
+        details: { reason: 'level_too_low', required: 2, actual: 1 },
+      },
+    ]);
+  });
+
+  it('records nothing for an allowed request', async () => {
+    const { run, securityLog } = setup(1, level(1));
+    await run({ headers: {}, cookies: { [ADMIN_COOKIE_NAME]: 't' } });
+    expect(securityLog.events).toEqual([]);
   });
 });

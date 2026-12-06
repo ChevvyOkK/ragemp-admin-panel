@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { adminGameCommandSchema } from '../../src/contract/game-commands.js';
+import { MemorySecurityLog } from './memory-denylist.js';
 import type { AdminPrincipal } from '../../src/modules/auth/auth.types.js';
 import { ModerationService } from '../../src/modules/moderation/moderation.service.js';
 import type {
@@ -17,9 +18,10 @@ function createSetup(target?: ModerationTarget, outboxEnabled = true) {
     unjail: vi.fn(async () => true),
     giveMoney: vi.fn(async () => ({ cash: 5000, bank: 10000 })),
   };
+  const securityLog = new MemorySecurityLog();
   const fixedNow = new Date('2026-12-01T12:00:00.000Z');
-  const service = new ModerationService(store, outboxEnabled, () => fixedNow);
-  return { service, store };
+  const service = new ModerationService(store, outboxEnabled, securityLog, () => fixedNow);
+  return { service, store, securityLog };
 }
 
 const mod: AdminPrincipal = { accountId: 1, login: 'mod1', adminLevel: 1 };
@@ -120,5 +122,20 @@ describe('ModerationService', () => {
     await expect(service.giveMoney(chief, chief.accountId, 'cash', 10)).resolves.toMatchObject({
       ok: true,
     });
+  });
+
+  it('records denied actions: too low a level, equal-level target and self-targeting', async () => {
+    const peer: ModerationTarget = { ...playerTarget, accountId: 9, adminLevel: 2 };
+    const { service, securityLog } = createSetup(peer);
+    await expect(service.ban(mod, 9, 1, 'x')).rejects.toThrow(ForbiddenException);
+    await expect(service.ban(admin, 9, 1, 'x')).rejects.toThrow(ForbiddenException);
+    await expect(service.kick(admin, admin.accountId, 'x')).rejects.toThrow(ForbiddenException);
+
+    expect(securityLog.events.map((e) => [e.kind, e.action, e.adminAccountId, e.details])).toEqual([
+      ['action_denied', 'ban', 1, { reason: 'level_too_low', required: 2, actual: 1 }],
+      ['action_denied', 'ban', 2, { reason: 'target_level_not_lower', actual: 2, targetLevel: 2 }],
+      ['action_denied', 'kick', 2, { reason: 'self_target' }],
+    ]);
+    expect(securityLog.events[1]!.targetAccountId).toBe(9);
   });
 });

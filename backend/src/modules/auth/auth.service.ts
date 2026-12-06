@@ -12,6 +12,7 @@ import jwt from 'jsonwebtoken';
 import type { AppConfig } from '../../core/config.js';
 import type { SlidingWindowRateLimiter } from '../../core/rate-limiter.js';
 import { TOKENS } from '../../core/tokens.js';
+import type { SecurityLog } from '../audit/security-log.js';
 import type { AdminPrincipal, AuthStore, TokenDenylist } from './auth.types.js';
 
 interface TokenClaims {
@@ -34,6 +35,7 @@ export class AuthService {
     @Inject(TOKENS.CONFIG) private readonly config: AppConfig,
     @Inject(TOKENS.RATE_LIMITER) private readonly limiter: SlidingWindowRateLimiter,
     @Inject(TOKENS.DENYLIST) private readonly denylist: TokenDenylist,
+    @Inject(TOKENS.SECURITY_LOG) private readonly securityLog: SecurityLog,
   ) {}
 
   async login(
@@ -56,10 +58,26 @@ export class AuthService {
     const hash = account?.password_hash ?? DUMMY_BCRYPT_HASH;
     const valid = await bcrypt.compare(password, hash);
 
+    // Rate-limited attempts (429 above) are not logged: an attacker could otherwise grow the table at will.
+    // Only the typed login and the client address are stored, never the password.
     if (!account || !valid) {
+      await this.securityLog.record({
+        kind: 'login_failed',
+        adminAccountId: account?.id,
+        login,
+        ip: clientKey,
+        details: { reason: account ? 'bad_password' : 'unknown_login' },
+      });
       throw new UnauthorizedException('Invalid credentials');
     }
     if (account.admin_level < 1) {
+      await this.securityLog.record({
+        kind: 'login_denied',
+        adminAccountId: account.id,
+        login,
+        ip: clientKey,
+        details: { reason: 'not_an_admin', adminLevel: account.admin_level },
+      });
       throw new ForbiddenException('Admin access required');
     }
 

@@ -109,6 +109,18 @@ export interface RevokedTokensTable {
   created_at: Generated<Date>;
 }
 
+export interface AdminSecurityEventsTable {
+  id: Generated<number>;
+  kind: string;
+  admin_account_id: number | null;
+  login: string | null;
+  ip: string | null;
+  action: string | null;
+  target_account_id: number | null;
+  details: ColumnType<Record<string, unknown>, string, never>;
+  created_at: Generated<Date>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   characters: CharactersTable;
@@ -120,4 +132,5 @@ export interface Database {
   jail_sentences: JailSentencesTable;
   admin_outbox: AdminOutboxTable;
   revoked_tokens: RevokedTokensTable;
+  admin_security_events: AdminSecurityEventsTable;
 }

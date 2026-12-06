@@ -263,12 +263,43 @@ const revokedTokensMigration: Migration = {
   },
 };
 
+const securityEventsMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    // No foreign keys on purpose: a failed login has no account, and history must outlive account deletion.
+    await db.schema
+      .createTable('admin_security_events')
+      .ifNotExists()
+      .addColumn('id', 'bigint', (col) => col.unsigned().autoIncrement().primaryKey())
+      .addColumn('kind', 'varchar(32)', (col) => col.notNull())
+      .addColumn('admin_account_id', 'integer', (col) => col.unsigned())
+      .addColumn('login', 'varchar(64)')
+      .addColumn('ip', 'varchar(45)')
+      .addColumn('action', 'varchar(64)')
+      .addColumn('target_account_id', 'integer', (col) => col.unsigned())
+      .addColumn('details', 'json', (col) => col.notNull())
+      .addColumn('created_at', 'datetime', (col) => col.notNull().defaultTo(sql`CURRENT_TIMESTAMP`))
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    await db.schema
+      .createIndex('admin_security_events_kind_idx')
+      .on('admin_security_events')
+      .columns(['kind', 'id'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('admin_security_events').ifExists().execute();
+  },
+};
+
 export const migrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       '2026-12-01-01-ragemp-schema': schemaMigration,
       '2026-12-06-01-admin-outbox': outboxMigration,
       '2026-12-06-02-revoked-tokens': revokedTokensMigration,
+      '2026-12-06-03-security-events': securityEventsMigration,
     };
   },
 };

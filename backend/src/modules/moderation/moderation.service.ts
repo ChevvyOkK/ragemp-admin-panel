@@ -11,6 +11,7 @@ import {
   type AdminGamePayload,
 } from '../../contract/game-commands.js';
 import { TOKENS } from '../../core/tokens.js';
+import type { SecurityLog } from '../audit/security-log.js';
 import type { AdminPrincipal } from '../auth/auth.types.js';
 import type { ModerationStore, ModerationTarget, MoneyKind } from './moderation.types.js';
 
@@ -29,12 +30,13 @@ export class ModerationService {
   constructor(
     @Inject(TOKENS.MODERATION_REPO) private readonly store: ModerationStore,
     @Inject(TOKENS.OUTBOX_ENABLED) private readonly outboxEnabled: boolean,
+    @Inject(TOKENS.SECURITY_LOG) private readonly securityLog: SecurityLog,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
   async kick(admin: AdminPrincipal, targetAccountId: number, reason: string) {
-    this.requireLevel(admin, 'kick');
-    const target = await this.requireTarget(admin, targetAccountId);
+    await this.requireLevel(admin, 'kick', targetAccountId);
+    const target = await this.requireTarget(admin, targetAccountId, 'kick');
 
     await this.store.kick(
       {
@@ -49,8 +51,8 @@ export class ModerationService {
   }
 
   async ban(admin: AdminPrincipal, targetAccountId: number, hours: number, reason: string) {
-    this.requireLevel(admin, 'ban');
-    const target = await this.requireTarget(admin, targetAccountId);
+    await this.requireLevel(admin, 'ban', targetAccountId);
+    const target = await this.requireTarget(admin, targetAccountId, 'ban');
 
     const expiresAt = hours === 0 ? null : new Date(this.now().getTime() + hours * 3600 * 1000);
     const banId = await this.store.ban(
@@ -80,8 +82,8 @@ export class ModerationService {
   }
 
   async jail(admin: AdminPrincipal, targetAccountId: number, minutes: number, reason: string) {
-    this.requireLevel(admin, 'jail');
-    const target = await this.requireTarget(admin, targetAccountId);
+    await this.requireLevel(admin, 'jail', targetAccountId);
+    const target = await this.requireTarget(admin, targetAccountId, 'jail');
     if (!target.character) {
       throw new BadRequestException('Target account has no character');
     }
@@ -115,8 +117,8 @@ export class ModerationService {
   }
 
   async unjail(admin: AdminPrincipal, targetAccountId: number) {
-    this.requireLevel(admin, 'unjail');
-    const target = await this.requireTarget(admin, targetAccountId, false);
+    await this.requireLevel(admin, 'unjail', targetAccountId);
+    const target = await this.requireTarget(admin, targetAccountId, 'unjail', false);
     if (!target.character) {
       throw new BadRequestException('Target account has no character');
     }
@@ -147,11 +149,11 @@ export class ModerationService {
   }
 
   async giveMoney(admin: AdminPrincipal, targetAccountId: number, kind: MoneyKind, amount: number) {
-    this.requireLevel(admin, 'givemoney');
+    await this.requireLevel(admin, 'givemoney', targetAccountId);
     if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_ADMIN_GIVE_AMOUNT) {
       throw new BadRequestException(`Amount must be between 1 and ${MAX_ADMIN_GIVE_AMOUNT}`);
     }
-    const target = await this.requireTarget(admin, targetAccountId, false);
+    const target = await this.requireTarget(admin, targetAccountId, 'givemoney', false);
     if (!target.character) {
       throw new BadRequestException('Target account has no character');
     }
@@ -182,9 +184,17 @@ export class ModerationService {
     return this.outboxEnabled ? buildGameCommand(type, payload, undefined, this.now()) : undefined;
   }
 
-  private requireLevel(admin: AdminPrincipal, action: keyof typeof ADMIN_COMMAND_LEVELS): void {
+  private async requireLevel(
+    admin: AdminPrincipal,
+    action: keyof typeof ADMIN_COMMAND_LEVELS,
+    targetAccountId: number,
+  ): Promise<void> {
     const needed = ADMIN_COMMAND_LEVELS[action];
     if (admin.adminLevel < needed) {
+      await this.deny(admin, action, targetAccountId, 'level_too_low', {
+        required: needed,
+        actual: admin.adminLevel,
+      });
       throw new ForbiddenException(`Requires admin level ${needed}`);
     }
   }
@@ -192,17 +202,39 @@ export class ModerationService {
   private async requireTarget(
     admin: AdminPrincipal,
     targetAccountId: number,
+    action: string,
     enforceHierarchy = true,
   ): Promise<ModerationTarget> {
     // A mistyped ID must not end with the admin banning or jailing themselves.
     if (enforceHierarchy && targetAccountId === admin.accountId) {
+      await this.deny(admin, action, targetAccountId, 'self_target');
       throw new ForbiddenException('Cannot apply this action to yourself');
     }
     const target = await this.store.findTarget(targetAccountId);
     if (!target) throw new NotFoundException('Target account not found');
     if (enforceHierarchy && admin.adminLevel <= target.adminLevel) {
+      await this.deny(admin, action, targetAccountId, 'target_level_not_lower', {
+        actual: admin.adminLevel,
+        targetLevel: target.adminLevel,
+      });
       throw new ForbiddenException('Cannot target an admin of equal or higher level');
     }
     return target;
+  }
+
+  private deny(
+    admin: AdminPrincipal,
+    action: string,
+    targetAccountId: number,
+    reason: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> {
+    return this.securityLog.record({
+      kind: 'action_denied',
+      adminAccountId: admin.accountId,
+      action,
+      targetAccountId,
+      details: { reason, ...extra },
+    });
   }
 }

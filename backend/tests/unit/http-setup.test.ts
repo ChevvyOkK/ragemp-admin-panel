@@ -8,7 +8,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
-import { MemoryDenylist } from './memory-denylist.js';
+import { MemoryDenylist, MemorySecurityLog } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { applyHttpSettings, applySecurityHeaders } from '../../src/http-setup.js';
 import { setupDocs } from '../../src/openapi/document.js';
@@ -28,6 +28,7 @@ async function makeApp(env: Record<string, string>, withDocs = false) {
       { provide: TOKENS.CONFIG, useValue: config },
       { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
       { provide: TOKENS.DENYLIST, useValue: new MemoryDenylist() },
+      { provide: TOKENS.SECURITY_LOG, useValue: new MemorySecurityLog() },
       {
         provide: TOKENS.AUTH_REPO,
         useValue: {

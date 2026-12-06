@@ -178,6 +178,7 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
     for (const table of [
       'admin_outbox',
       'revoked_tokens',
+      'admin_security_events',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',
@@ -506,6 +507,75 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
         .expect(400);
       expect(await db.selectFrom('money_transactions').select('id').execute()).toHaveLength(2);
       expect(await db.selectFrom('admin_audit').select('id').execute()).toEqual([]);
+    });
+  });
+
+  describe('security events: denied actions and failed logins', () => {
+    it('records failed and denied logins with the login and address, never the password', async () => {
+      const s = await seed();
+      const attempt = (login: string, password: string) =>
+        request(http).post('/api/auth/login').send({ login, password });
+      await attempt('lvl2', 'wrong-password-123').expect(401);
+      await attempt('ghost', 'another-guess-456').expect(401);
+      await attempt('lvl0', 'pass12345').expect(403);
+      await attempt('lvl2', 'pass12345').expect(200);
+
+      const rows = await db.selectFrom('admin_security_events').selectAll().orderBy('id').execute();
+      expect(rows.map((r) => [r.kind, r.login, r.admin_account_id])).toEqual([
+        ['login_failed', 'lvl2', s.levels[2]],
+        ['login_failed', 'ghost', null],
+        ['login_denied', 'lvl0', s.levels[0]],
+      ]);
+      expect(rows.every((r) => r.ip)).toBe(true);
+      const dump = JSON.stringify(rows);
+      for (const secret of ['wrong-password-123', 'another-guess-456', 'pass12345']) {
+        expect(dump).not.toContain(secret);
+      }
+    });
+
+    it('records a level-denied action and a hierarchy denial, and still writes no admin_audit row', async () => {
+      const s = await seed();
+      await request(http)
+        .post(`/api/players/${s.playerAccId}/ban`)
+        .set('Cookie', cookieFor(s.levels[1]))
+        .send({ hours: 1, reason: 'x' })
+        .expect(403);
+      await request(http)
+        .post(`/api/players/${s.levels[2]}/kick`)
+        .set('Cookie', cookieFor(s.levels[2]))
+        .send({ reason: 'x' })
+        .expect(403);
+
+      const rows = await db.selectFrom('admin_security_events').selectAll().orderBy('id').execute();
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        kind: 'action_denied',
+        admin_account_id: s.levels[1],
+        action: 'POST /api/players/:accountId/ban',
+        target_account_id: s.playerAccId,
+      });
+      expect(rows[1]).toMatchObject({
+        kind: 'action_denied',
+        admin_account_id: s.levels[2],
+        action: 'kick',
+        target_account_id: s.levels[2],
+      });
+      expect(await db.selectFrom('admin_audit').select('id').execute()).toEqual([]);
+    });
+
+    it('exposes the events to level 3 only', async () => {
+      const s = await seed();
+      await request(http).post('/api/auth/login').send({ login: 'lvl2', password: 'nope-nope' });
+      await request(http)
+        .get('/api/audit/security')
+        .set('Cookie', cookieFor(s.levels[2]))
+        .expect(403);
+      const res = await request(http)
+        .get('/api/audit/security?kind=login_failed')
+        .set('Cookie', cookieFor(s.levels[3]))
+        .expect(200);
+      expect(res.body.total).toBe(1);
+      expect(res.body.items[0]).toMatchObject({ kind: 'login_failed', login: 'lvl2' });
     });
   });
 

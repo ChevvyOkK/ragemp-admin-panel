@@ -78,7 +78,7 @@
             "description": ""
           }
         },
-        "summary": "Clear the session cookie.",
+        "summary": "End the session: the token id is denylisted server-side and the cookie is cleared.",
         "tags": [
           "auth"
         ]
@@ -617,6 +617,57 @@
           }
         ],
         "summary": "Admin action log, newest first.",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
+    "/api/audit/security": {
+      "get": {
+        "operationId": "AuditController_listSecurityEvents",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "1..100, default 30",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "kind",
+            "required": false,
+            "in": "query",
+            "description": "login_failed, login_denied, action_denied",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Missing or invalid session"
+          },
+          "403": {
+            "description": "Requires admin level 3"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          },
+          {
+            "cookie": []
+          }
+        ],
+        "summary": "Denied actions and failed logins, newest first (level 3). Passwords are never recorded.",
         "tags": [
           "audit"
         ]

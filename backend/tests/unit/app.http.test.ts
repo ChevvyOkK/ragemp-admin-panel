@@ -7,7 +7,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
-import { MemoryDenylist } from './memory-denylist.js';
+import { MemoryDenylist, MemorySecurityLog } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { AuditController } from '../../src/modules/audit/audit.controller.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
@@ -50,6 +50,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
         { provide: TOKENS.OUTBOX_ENABLED, useValue: false },
         { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
         { provide: TOKENS.DENYLIST, useValue: new MemoryDenylist() },
+        { provide: TOKENS.SECURITY_LOG, useValue: new MemorySecurityLog() },
         {
           provide: TOKENS.AUTH_REPO,
           useValue: {
@@ -95,6 +96,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
         {
           provide: TOKENS.AUDIT_REPO,
           useValue: {
+            listSecurityEvents: vi.fn(async () => ({ items: [], total: 0 })),
             listAudit: vi.fn(async () => ({ items: [], total: 0 })),
             listAlerts: vi.fn(async () => ({ items: [], total: 0 })),
           },

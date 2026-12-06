@@ -14,6 +14,7 @@ import { createDb, migrationProvider } from '../../src/db/database.js';
 import type { Database } from '../../src/db/schema.js';
 import { ModerationRepository } from '../../src/modules/moderation/moderation.repository.js';
 import { ModerationService } from '../../src/modules/moderation/moderation.service.js';
+import { DbSecurityLog } from '../../src/modules/audit/security-log.js';
 import { OutboxRelay } from '../../src/modules/outbox/outbox.relay.js';
 
 const config = parseConfig(process.env);
@@ -68,6 +69,7 @@ describe('transactional outbox on MariaDB + RabbitMQ', () => {
     for (const table of [
       'admin_outbox',
       'revoked_tokens',
+      'admin_security_events',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',
@@ -96,7 +98,7 @@ describe('transactional outbox on MariaDB + RabbitMQ', () => {
       .executeTakeFirstOrThrow();
     adminId = Number(a.insertId);
     targetId = Number(t.insertId);
-    service = new ModerationService(new ModerationRepository(db), true);
+    service = new ModerationService(new ModerationRepository(db), true, new DbSecurityLog(db));
   });
 
   afterAll(async () => {

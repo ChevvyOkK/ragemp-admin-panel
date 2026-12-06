@@ -9,6 +9,7 @@ import { OutboxRelay, type OutboxRelayOptions } from './modules/outbox/outbox.re
 import type { Database } from './db/schema.js';
 import { HealthController } from './health.controller.js';
 import { AuditController } from './modules/audit/audit.controller.js';
+import { DbSecurityLog } from './modules/audit/security-log.js';
 import { AuditRepository } from './modules/audit/audit.repository.js';
 import { AuthController } from './modules/auth/auth.controller.js';
 import { AdminAuthGuard } from './modules/auth/auth.guard.js';
@@ -82,6 +83,7 @@ export class AppModule implements OnModuleDestroy {
           useValue: new SlidingWindowRateLimiter(10, 15 * 60 * 1000),
         },
         { provide: TOKENS.AUTH_REPO, useValue: new AuthRepository(db) },
+        { provide: TOKENS.SECURITY_LOG, useValue: new DbSecurityLog(db) },
         { provide: TOKENS.DENYLIST, useValue: new DbTokenDenylist(db) },
         { provide: TOKENS.PLAYERS_REPO, useValue: new PlayersRepository(db) },
         { provide: TOKENS.MODERATION_REPO, useValue: new ModerationRepository(db) },

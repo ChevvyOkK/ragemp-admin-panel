@@ -1,6 +1,11 @@
 import type { Kysely } from 'kysely';
 import type { Database } from '../../db/schema.js';
-import type { AnticheatAlertRecord, AuditRecord, AuditStore } from './audit.types.js';
+import type {
+  AnticheatAlertRecord,
+  AuditRecord,
+  AuditStore,
+  SecurityEventRecord,
+} from './audit.types.js';
 
 export class AuditRepository implements AuditStore {
   constructor(private readonly db: Kysely<Database>) {}
@@ -43,6 +48,36 @@ export class AuditRepository implements AuditStore {
       .offset(filter.offset)
       .execute();
 
+    return { items: rows, total: Number(countRow.total) };
+  }
+
+  async listSecurityEvents(filter: {
+    kind?: string;
+    limit: number;
+    offset: number;
+  }): Promise<{ items: SecurityEventRecord[]; total: number }> {
+    let base = this.db.selectFrom('admin_security_events');
+    if (filter.kind) base = base.where('kind', '=', filter.kind);
+
+    const countRow = await base
+      .select((eb) => eb.fn.count<string>('id').as('total'))
+      .executeTakeFirstOrThrow();
+    const rows = await base
+      .select([
+        'id',
+        'kind',
+        'admin_account_id as adminAccountId',
+        'login',
+        'ip',
+        'action',
+        'target_account_id as targetAccountId',
+        'details',
+        'created_at as createdAt',
+      ])
+      .orderBy('id', 'desc')
+      .limit(filter.limit)
+      .offset(filter.offset)
+      .execute();
     return { items: rows, total: Number(countRow.total) };
   }
 

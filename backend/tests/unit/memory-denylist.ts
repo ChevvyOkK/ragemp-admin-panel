@@ -1,3 +1,4 @@
+import type { SecurityEvent, SecurityLog } from '../../src/modules/audit/security-log.js';
 import type { TokenDenylist } from '../../src/modules/auth/auth.types.js';
 
 export class MemoryDenylist implements TokenDenylist {
@@ -9,5 +10,13 @@ export class MemoryDenylist implements TokenDenylist {
 
   async isRevoked(jti: string): Promise<boolean> {
     return this.revoked.has(jti);
+  }
+}
+
+export class MemorySecurityLog implements SecurityLog {
+  readonly events: SecurityEvent[] = [];
+
+  async record(event: SecurityEvent): Promise<void> {
+    this.events.push(event);
   }
 }

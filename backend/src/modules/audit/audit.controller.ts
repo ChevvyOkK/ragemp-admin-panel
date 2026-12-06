@@ -43,6 +43,35 @@ export class AuditController {
     return { ...result, page, limit };
   }
 
+  @Get('audit/security')
+  @ApiOperation({
+    summary:
+      'Denied actions and failed logins, newest first (level 3). Passwords are never recorded.',
+  })
+  @ApiResponse({ status: 403, description: 'Requires admin level 3' })
+  @ApiQuery({
+    name: 'kind',
+    required: false,
+    description: 'login_failed, login_denied, action_denied',
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: '1..100, default 30' })
+  @MinAdminLevel(3)
+  async listSecurityEvents(
+    @Query('kind') kind?: string,
+    @Query('page') pageRaw = '1',
+    @Query('limit') limitRaw = '30',
+  ) {
+    const page = Math.max(1, Number.parseInt(pageRaw, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(limitRaw, 10) || 30));
+    const result = await this.store.listSecurityEvents({
+      kind: kind?.trim() || undefined,
+      limit,
+      offset: (page - 1) * limit,
+    });
+    return { ...result, page, limit };
+  }
+
   @Get('alerts')
   @ApiOperation({ summary: 'Anti-cheat alerts written by the game server, newest first.' })
   @ApiQuery({ name: 'type', required: false })
