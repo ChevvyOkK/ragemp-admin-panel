@@ -87,7 +87,10 @@ export class AppModule implements OnModuleDestroy {
         { provide: TOKENS.DENYLIST, useValue: new DbTokenDenylist(db) },
         { provide: TOKENS.PLAYERS_REPO, useValue: new PlayersRepository(db) },
         { provide: TOKENS.MODERATION_REPO, useValue: new ModerationRepository(db) },
-        { provide: TOKENS.ECONOMY_REPO, useValue: new EconomyRepository(db) },
+        {
+          provide: TOKENS.ECONOMY_REPO,
+          useValue: new EconomyRepository(db, deps.config.ECONOMY_RECONCILE_CACHE_SECONDS * 1000),
+        },
         { provide: TOKENS.AUDIT_REPO, useValue: new AuditRepository(db) },
         AuthService,
         AdminAuthGuard,

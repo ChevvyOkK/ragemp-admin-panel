@@ -293,6 +293,28 @@ const securityEventsMigration: Migration = {
   },
 };
 
+const ledgerIndexesMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    // Reconciliation sums amount per (character, kind): with amount in the index it never touches the table rows.
+    await db.schema
+      .createIndex('money_tx_ledger_idx')
+      .on('money_transactions')
+      .columns(['character_id', 'kind', 'amount'])
+      .execute();
+    // Window reports filter by created_at and group by reason: also answered from the index alone.
+    await db.schema
+      .createIndex('money_tx_window_idx')
+      .on('money_transactions')
+      .columns(['created_at', 'reason', 'amount'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropIndex('money_tx_window_idx').on('money_transactions').execute();
+    await db.schema.dropIndex('money_tx_ledger_idx').on('money_transactions').execute();
+  },
+};
+
 export const migrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
@@ -300,6 +322,7 @@ export const migrationProvider: MigrationProvider = {
       '2026-12-06-01-admin-outbox': outboxMigration,
       '2026-12-06-02-revoked-tokens': revokedTokensMigration,
       '2026-12-06-03-security-events': securityEventsMigration,
+      '2026-12-06-04-ledger-indexes': ledgerIndexesMigration,
     };
   },
 };

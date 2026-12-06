@@ -26,6 +26,8 @@ const config = parseConfig({
   ...process.env,
   AMQP_URL: amqpUrl,
   JWT_SECRET: 'http-integration-secret-at-least-32-chars',
+  // Tests seed and tamper with balances between calls, so the dashboard must not serve a cached result.
+  ECONOMY_RECONCILE_CACHE_SECONDS: '0',
 });
 
 const DAY = 24 * 3600 * 1000;
