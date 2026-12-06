@@ -1,8 +1,10 @@
 import { ForbiddenException, HttpException, UnauthorizedException } from '@nestjs/common';
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
+import { MemoryDenylist } from './memory-denylist.js';
 import { AuthService } from '../../src/modules/auth/auth.service.js';
 import type { AuthAccountRow, AuthStore } from '../../src/modules/auth/auth.types.js';
 
@@ -17,9 +19,11 @@ function makeAuthService(rows: AuthAccountRow[], maxAttempts = 5) {
     JWT_TTL_SECONDS: '3600',
   });
   const limiter = new SlidingWindowRateLimiter(maxAttempts, 60_000, () => clock);
+  const denylist = new MemoryDenylist();
   return {
-    service: new AuthService(store, config, limiter),
+    service: new AuthService(store, config, limiter, denylist),
     rows,
+    denylist,
     advanceClock: (ms: number) => {
       clock += ms;
     },
@@ -87,5 +91,31 @@ describe('AuthService', () => {
     await expect(service.login('another', 'guess', '10.8.8.8')).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
+  });
+
+  it('gives every token a unique jti and rejects it after logout, keeping other sessions alive', async () => {
+    const hash = await bcrypt.hash('secret123', 4);
+    const { service, denylist } = makeAuthService([
+      { id: 1, login: 'Mod', password_hash: hash, admin_level: 1 },
+    ]);
+    const first = await service.login('Mod', 'secret123', '10.0.0.1');
+    const second = await service.login('Mod', 'secret123', '10.0.0.1');
+    const jti = (t: string) => (jwt.decode(t) as { jti: string }).jti;
+    expect(jti(first.token)).not.toBe(jti(second.token));
+
+    await service.logout(first.token);
+    expect(denylist.revoked.get(jti(first.token))?.accountId).toBe(1);
+    await expect(service.verifyToken(first.token)).rejects.toThrow(UnauthorizedException);
+    await expect(service.verifyToken(second.token)).resolves.toMatchObject({ accountId: 1 });
+  });
+
+  it('ignores logout for garbage or foreign tokens and refuses tokens without a jti', async () => {
+    const { service, denylist } = makeAuthService([]);
+    await service.logout('not-a-jwt');
+    await service.logout(jwt.sign({ sub: '1', jti: 'x' }, 'another-secret-of-at-least-32-chars!'));
+    expect(denylist.revoked.size).toBe(0);
+
+    const noJti = jwt.sign({ sub: '1' }, 'test-secret-with-at-least-32-characters');
+    await expect(service.verifyToken(noJti)).rejects.toThrow(UnauthorizedException);
   });
 });

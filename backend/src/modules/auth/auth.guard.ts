@@ -57,7 +57,7 @@ export class AdminAuthGuard implements CanActivate {
   }
 }
 
-function extractToken(req: Request): string | undefined {
+export function extractToken(req: Request): string | undefined {
   const cookieToken = (req.cookies as Record<string, string> | undefined)?.[ADMIN_COOKIE_NAME];
   if (cookieToken) return cookieToken;
 

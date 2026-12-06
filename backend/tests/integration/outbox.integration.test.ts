@@ -67,6 +67,7 @@ describe('transactional outbox on MariaDB + RabbitMQ', () => {
   beforeEach(async () => {
     for (const table of [
       'admin_outbox',
+      'revoked_tokens',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',

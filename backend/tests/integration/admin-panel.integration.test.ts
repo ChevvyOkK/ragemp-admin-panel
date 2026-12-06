@@ -41,6 +41,7 @@ describe('ragemp-admin-panel integration (MariaDB + RabbitMQ)', () => {
 
   beforeEach(async () => {
     await db.deleteFrom('admin_outbox').execute();
+    await db.deleteFrom('revoked_tokens').execute();
     await db.deleteFrom('jail_sentences').execute();
     await db.deleteFrom('anticheat_alerts').execute();
     await db.deleteFrom('money_transactions').execute();

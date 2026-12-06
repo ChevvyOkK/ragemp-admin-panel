@@ -7,6 +7,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
+import { MemoryDenylist } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { AuditController } from '../../src/modules/audit/audit.controller.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
@@ -48,6 +49,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
         { provide: TOKENS.CONFIG, useValue: config },
         { provide: TOKENS.OUTBOX_ENABLED, useValue: false },
         { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
+        { provide: TOKENS.DENYLIST, useValue: new MemoryDenylist() },
         {
           provide: TOKENS.AUTH_REPO,
           useValue: {
@@ -138,6 +140,20 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
       .send({ kind: 'bank', amount: 1000 })
       .expect(201);
     expect(res.body.balance).toEqual({ cash: 100, bank: 1500 });
+  });
+
+  it('stops accepting a token once its owner has logged out', async () => {
+    const agent = request.agent(app.getHttpServer());
+    const login = await agent
+      .post('/api/auth/login')
+      .send({ login: 'mod', password: 'modpass123' })
+      .expect(200);
+    const cookie = String(login.headers['set-cookie']);
+
+    await agent.get('/api/auth/me').expect(200);
+    await agent.post('/api/auth/logout').expect(200);
+    // The cookie jar is cleared, so replay the stolen cookie by hand: it must be dead server-side.
+    await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookie).expect(401);
   });
 
   it('rejects an oversized player search query with 400', async () => {

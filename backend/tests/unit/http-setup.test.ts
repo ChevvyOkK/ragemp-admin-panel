@@ -8,6 +8,7 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
+import { MemoryDenylist } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { applyHttpSettings } from '../../src/http-setup.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
@@ -25,6 +26,7 @@ async function makeApp(env: Record<string, string>) {
     providers: [
       { provide: TOKENS.CONFIG, useValue: config },
       { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
+      { provide: TOKENS.DENYLIST, useValue: new MemoryDenylist() },
       {
         provide: TOKENS.AUTH_REPO,
         useValue: {
@@ -119,7 +121,10 @@ describe('HTTP settings', () => {
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${wrongSecret}`)
       .expect(401);
-    const good = jwt.sign({ sub: '1' }, SECRET, { algorithm: 'HS256' });
+    const good = jwt.sign({ sub: '1' }, SECRET, { algorithm: 'HS256', jwtid: 'good-token-1' });
     await request(server).get('/api/auth/me').set('Authorization', `Bearer ${good}`).expect(200);
+    // A validly signed token without a jti could never be revoked, so it is refused.
+    const noJti = jwt.sign({ sub: '1' }, SECRET, { algorithm: 'HS256' });
+    await request(server).get('/api/auth/me').set('Authorization', `Bearer ${noJti}`).expect(401);
   });
 });

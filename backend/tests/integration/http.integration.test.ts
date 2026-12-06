@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import amqp from 'amqplib';
@@ -44,7 +45,10 @@ interface Seed {
 }
 
 function cookieFor(accountId: number): string {
-  const token = jwt.sign({ sub: String(accountId) }, config.JWT_SECRET, { algorithm: 'HS256' });
+  const token = jwt.sign({ sub: String(accountId) }, config.JWT_SECRET, {
+    algorithm: 'HS256',
+    jwtid: randomUUID(),
+  });
   return `${ADMIN_COOKIE_NAME}=${token}`;
 }
 
@@ -172,6 +176,7 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
   beforeEach(async () => {
     for (const table of [
       'admin_outbox',
+      'revoked_tokens',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',
@@ -217,6 +222,47 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
       const logout = await agent.post('/api/auth/logout').expect(200);
       expect(String(logout.headers['set-cookie'])).toContain(`${ADMIN_COOKIE_NAME}=;`);
       await agent.get('/api/auth/me').expect(401);
+    });
+
+    it('rejects a replayed token after logout, while a newer session keeps working', async () => {
+      await seed();
+      const login = () =>
+        request(http).post('/api/auth/login').send({ login: 'lvl2', password: 'pass12345' });
+      const stolen = String((await login().expect(200)).headers['set-cookie']);
+      const other = String((await login().expect(200)).headers['set-cookie']);
+
+      await request(http).get('/api/auth/me').set('Cookie', stolen).expect(200);
+      await request(http).post('/api/auth/logout').set('Cookie', stolen).expect(200);
+      await request(http).get('/api/auth/me').set('Cookie', stolen).expect(401);
+      await request(http).get('/api/players').set('Cookie', stolen).expect(401);
+      await request(http).get('/api/auth/me').set('Cookie', other).expect(200);
+
+      const rows = await db.selectFrom('revoked_tokens').selectAll().execute();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.expires_at.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('purges denylist rows of expired tokens on the next logout', async () => {
+      const s = await seed();
+      await db
+        .insertInto('revoked_tokens')
+        .values({
+          jti: randomUUID(),
+          account_id: s.levels[2],
+          expires_at: new Date(Date.now() - 1000),
+        })
+        .execute();
+      const token = jwt.sign({ sub: String(s.levels[2]) }, config.JWT_SECRET, {
+        algorithm: 'HS256',
+        jwtid: randomUUID(),
+        expiresIn: 3600,
+      });
+      await request(http)
+        .post('/api/auth/logout')
+        .set('Cookie', `${ADMIN_COOKIE_NAME}=${token}`)
+        .expect(200);
+      const rows = await db.selectFrom('revoked_tokens').select('jti').execute();
+      expect(rows).toHaveLength(1);
     });
 
     it('rejects wrong passwords, unknown logins and non-admin accounts', async () => {

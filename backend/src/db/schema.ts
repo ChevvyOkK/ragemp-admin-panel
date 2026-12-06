@@ -102,6 +102,13 @@ export interface AdminOutboxTable {
   published_at: Date | null;
 }
 
+export interface RevokedTokensTable {
+  jti: string;
+  account_id: number;
+  expires_at: Date;
+  created_at: Generated<Date>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   characters: CharactersTable;
@@ -112,4 +119,5 @@ export interface Database {
   anticheat_alerts: AnticheatAlertsTable;
   jail_sentences: JailSentencesTable;
   admin_outbox: AdminOutboxTable;
+  revoked_tokens: RevokedTokensTable;
 }

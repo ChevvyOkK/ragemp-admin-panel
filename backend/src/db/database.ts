@@ -238,11 +238,37 @@ const outboxMigration: Migration = {
   },
 };
 
+const revokedTokensMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    await db.schema
+      .createTable('revoked_tokens')
+      .ifNotExists()
+      .addColumn('jti', 'char(36)', (col) => col.primaryKey())
+      .addColumn('account_id', 'integer', (col) => col.unsigned().notNull())
+      .addColumn('expires_at', 'datetime', (col) => col.notNull())
+      .addColumn('created_at', 'datetime', (col) => col.notNull().defaultTo(sql`CURRENT_TIMESTAMP`))
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    // Rows only matter until the token would have expired anyway; this index serves the purge.
+    await db.schema
+      .createIndex('revoked_tokens_expires_idx')
+      .on('revoked_tokens')
+      .column('expires_at')
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('revoked_tokens').ifExists().execute();
+  },
+};
+
 export const migrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       '2026-12-01-01-ragemp-schema': schemaMigration,
       '2026-12-06-01-admin-outbox': outboxMigration,
+      '2026-12-06-02-revoked-tokens': revokedTokensMigration,
     };
   },
 };
