@@ -11,6 +11,8 @@ import type { Database } from '../../src/db/schema.js';
 import { AuditRepository } from '../../src/modules/audit/audit.repository.js';
 import { EconomyRepository } from '../../src/modules/economy/economy.repository.js';
 import { ModerationRepository } from '../../src/modules/moderation/moderation.repository.js';
+import { DbSecurityLog } from '../../src/modules/audit/security-log.js';
+import { OutboxRelay } from '../../src/modules/outbox/outbox.relay.js';
 import { ModerationService } from '../../src/modules/moderation/moderation.service.js';
 import { PlayersRepository } from '../../src/modules/players/players.repository.js';
 
@@ -39,6 +41,9 @@ describe('ragemp-admin-panel integration (MariaDB + RabbitMQ)', () => {
   });
 
   beforeEach(async () => {
+    await db.deleteFrom('admin_outbox').execute();
+    await db.deleteFrom('revoked_tokens').execute();
+    await db.deleteFrom('admin_security_events').execute();
     await db.deleteFrom('jail_sentences').execute();
     await db.deleteFrom('anticheat_alerts').execute();
     await db.deleteFrom('money_transactions').execute();
@@ -147,7 +152,7 @@ describe('ragemp-admin-panel integration (MariaDB + RabbitMQ)', () => {
   it('keeps balances, ledger, and audit consistent under 10 concurrent giveMoney calls', async () => {
     const { adminId, playerAccId, charId } = await seedPlayers();
     const modRepo = new ModerationRepository(db);
-    const modService = new ModerationService(modRepo, publisher);
+    const modService = new ModerationService(modRepo, true, new DbSecurityLog(db));
     const economyRepo = new EconomyRepository(db);
 
     await Promise.all(
@@ -196,7 +201,11 @@ describe('ragemp-admin-panel integration (MariaDB + RabbitMQ)', () => {
 
   it('writes ban/jail/unjail + audit and delivers valid RabbitMQ commands to game.inbox', async () => {
     const { adminId, playerAccId } = await seedPlayers();
-    const modService = new ModerationService(new ModerationRepository(db), publisher);
+    const modService = new ModerationService(
+      new ModerationRepository(db),
+      true,
+      new DbSecurityLog(db),
+    );
     const principal = { accountId: adminId, login: 'chief', adminLevel: 3 };
 
     const jailRes = await modService.jail(principal, playerAccId, 20, 'VDM');
@@ -207,6 +216,8 @@ describe('ragemp-admin-panel integration (MariaDB + RabbitMQ)', () => {
 
     const unjailRes = await modService.unjail(principal, playerAccId);
     expect(unjailRes.queuedToGame).toBe(true);
+
+    expect(await new OutboxRelay(db, publisher).drain()).toBe(3);
 
     const conn = await amqp.connect(amqpUrl);
     const ch = await conn.createChannel();

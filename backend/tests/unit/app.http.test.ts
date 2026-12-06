@@ -6,8 +6,8 @@ import cookieParser from 'cookie-parser';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { parseConfig } from '../../src/core/config.js';
-import { noopPublisher } from '../../src/core/rabbitmq.js';
 import { SlidingWindowRateLimiter } from '../../src/core/rate-limiter.js';
+import { MemoryDenylist, MemorySecurityLog } from './memory-denylist.js';
 import { TOKENS } from '../../src/core/tokens.js';
 import { AuditController } from '../../src/modules/audit/audit.controller.js';
 import { AuthController } from '../../src/modules/auth/auth.controller.js';
@@ -47,8 +47,10 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
       ],
       providers: [
         { provide: TOKENS.CONFIG, useValue: config },
-        { provide: TOKENS.PUBLISHER, useValue: noopPublisher },
+        { provide: TOKENS.OUTBOX_ENABLED, useValue: false },
         { provide: TOKENS.RATE_LIMITER, useValue: new SlidingWindowRateLimiter(10, 60_000) },
+        { provide: TOKENS.DENYLIST, useValue: new MemoryDenylist() },
+        { provide: TOKENS.SECURITY_LOG, useValue: new MemorySecurityLog() },
         {
           provide: TOKENS.AUTH_REPO,
           useValue: {
@@ -72,7 +74,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
               adminLevel: 0,
               character: { id: 10, fullName: 'Bob Test', cash: 100, bank: 500 },
             })),
-            recordAudit: vi.fn(async () => undefined),
+            kick: vi.fn(async () => undefined),
             ban: vi.fn(async () => 1),
             jail: vi.fn(async () => ({ id: 1, remainingSeconds: 600 })),
             unjail: vi.fn(async () => true),
@@ -94,6 +96,7 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
         {
           provide: TOKENS.AUDIT_REPO,
           useValue: {
+            listSecurityEvents: vi.fn(async () => ({ items: [], total: 0 })),
             listAudit: vi.fn(async () => ({ items: [], total: 0 })),
             listAlerts: vi.fn(async () => ({ items: [], total: 0 })),
           },
@@ -139,6 +142,20 @@ describe('Admin Panel HTTP RBAC & Routing', () => {
       .send({ kind: 'bank', amount: 1000 })
       .expect(201);
     expect(res.body.balance).toEqual({ cash: 100, bank: 1500 });
+  });
+
+  it('stops accepting a token once its owner has logged out', async () => {
+    const agent = request.agent(app.getHttpServer());
+    const login = await agent
+      .post('/api/auth/login')
+      .send({ login: 'mod', password: 'modpass123' })
+      .expect(200);
+    const cookie = String(login.headers['set-cookie']);
+
+    await agent.get('/api/auth/me').expect(200);
+    await agent.post('/api/auth/logout').expect(200);
+    // The cookie jar is cleared, so replay the stolen cookie by hand: it must be dead server-side.
+    await request(app.getHttpServer()).get('/api/auth/me').set('Cookie', cookie).expect(401);
   });
 
   it('rejects an oversized player search query with 400', async () => {

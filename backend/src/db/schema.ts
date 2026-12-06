@@ -90,6 +90,37 @@ export interface JailSentencesTable {
   released_at: Date | null;
 }
 
+export interface AdminOutboxTable {
+  id: Generated<number>;
+  message_id: string;
+  type: string;
+  body: ColumnType<unknown, string, never>;
+  attempts: Generated<number>;
+  next_attempt_at: Generated<Date>;
+  last_error: string | null;
+  created_at: Generated<Date>;
+  published_at: Date | null;
+}
+
+export interface RevokedTokensTable {
+  jti: string;
+  account_id: number;
+  expires_at: Date;
+  created_at: Generated<Date>;
+}
+
+export interface AdminSecurityEventsTable {
+  id: Generated<number>;
+  kind: string;
+  admin_account_id: number | null;
+  login: string | null;
+  ip: string | null;
+  action: string | null;
+  target_account_id: number | null;
+  details: ColumnType<Record<string, unknown>, string, never>;
+  created_at: Generated<Date>;
+}
+
 export interface Database {
   accounts: AccountsTable;
   characters: CharactersTable;
@@ -99,4 +130,7 @@ export interface Database {
   money_transactions: MoneyTransactionsTable;
   anticheat_alerts: AnticheatAlertsTable;
   jail_sentences: JailSentencesTable;
+  admin_outbox: AdminOutboxTable;
+  revoked_tokens: RevokedTokensTable;
+  admin_security_events: AdminSecurityEventsTable;
 }

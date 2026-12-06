@@ -15,6 +15,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   // Number of reverse-proxy hops to trust for req.ip / X-Forwarded-For; 0 = direct connection.
   TRUST_PROXY: z.coerce.number().int().min(0).max(5).default(0),
+  // How long the ledger reconciliation result is reused by the economy dashboard; 0 disables the cache.
+  ECONOMY_RECONCILE_CACHE_SECONDS: z.coerce.number().int().min(0).max(3600).default(60),
   ANOMALY_INCOME_THRESHOLD: z.coerce.number().int().positive().default(100000),
 });
 

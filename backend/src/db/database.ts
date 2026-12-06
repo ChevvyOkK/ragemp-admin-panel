@@ -204,10 +204,125 @@ const schemaMigration: Migration = {
   },
 };
 
+const outboxMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    await db.schema
+      .createTable('admin_outbox')
+      .ifNotExists()
+      .addColumn('id', 'bigint', (col) => col.unsigned().autoIncrement().primaryKey())
+      .addColumn('message_id', 'char(36)', (col) => col.notNull().unique())
+      .addColumn('type', 'varchar(32)', (col) => col.notNull())
+      .addColumn('body', 'json', (col) => col.notNull())
+      .addColumn('attempts', 'integer', (col) => col.unsigned().notNull().defaultTo(0))
+      .addColumn('next_attempt_at', sql`datetime(6)`, (col) =>
+        col.notNull().defaultTo(sql`CURRENT_TIMESTAMP(6)`),
+      )
+      .addColumn('last_error', 'varchar(255)')
+      .addColumn('created_at', sql`datetime(6)`, (col) =>
+        col.notNull().defaultTo(sql`CURRENT_TIMESTAMP(6)`),
+      )
+      .addColumn('published_at', sql`datetime(6)`)
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    // The relay scans "unpublished and due" rows in id order.
+    await db.schema
+      .createIndex('admin_outbox_pending_idx')
+      .on('admin_outbox')
+      .columns(['published_at', 'next_attempt_at', 'id'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('admin_outbox').ifExists().execute();
+  },
+};
+
+const revokedTokensMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    await db.schema
+      .createTable('revoked_tokens')
+      .ifNotExists()
+      .addColumn('jti', 'char(36)', (col) => col.primaryKey())
+      .addColumn('account_id', 'integer', (col) => col.unsigned().notNull())
+      .addColumn('expires_at', 'datetime', (col) => col.notNull())
+      .addColumn('created_at', 'datetime', (col) => col.notNull().defaultTo(sql`CURRENT_TIMESTAMP`))
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    // Rows only matter until the token would have expired anyway; this index serves the purge.
+    await db.schema
+      .createIndex('revoked_tokens_expires_idx')
+      .on('revoked_tokens')
+      .column('expires_at')
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('revoked_tokens').ifExists().execute();
+  },
+};
+
+const securityEventsMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    // No foreign keys on purpose: a failed login has no account, and history must outlive account deletion.
+    await db.schema
+      .createTable('admin_security_events')
+      .ifNotExists()
+      .addColumn('id', 'bigint', (col) => col.unsigned().autoIncrement().primaryKey())
+      .addColumn('kind', 'varchar(32)', (col) => col.notNull())
+      .addColumn('admin_account_id', 'integer', (col) => col.unsigned())
+      .addColumn('login', 'varchar(64)')
+      .addColumn('ip', 'varchar(45)')
+      .addColumn('action', 'varchar(64)')
+      .addColumn('target_account_id', 'integer', (col) => col.unsigned())
+      .addColumn('details', 'json', (col) => col.notNull())
+      .addColumn('created_at', 'datetime', (col) => col.notNull().defaultTo(sql`CURRENT_TIMESTAMP`))
+      .modifyEnd(TABLE_OPTIONS)
+      .execute();
+
+    await db.schema
+      .createIndex('admin_security_events_kind_idx')
+      .on('admin_security_events')
+      .columns(['kind', 'id'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropTable('admin_security_events').ifExists().execute();
+  },
+};
+
+const ledgerIndexesMigration: Migration = {
+  async up(db: Kysely<unknown>) {
+    // Reconciliation sums amount per (character, kind): with amount in the index it never touches the table rows.
+    await db.schema
+      .createIndex('money_tx_ledger_idx')
+      .on('money_transactions')
+      .columns(['character_id', 'kind', 'amount'])
+      .execute();
+    // Window reports filter by created_at and group by reason: also answered from the index alone.
+    await db.schema
+      .createIndex('money_tx_window_idx')
+      .on('money_transactions')
+      .columns(['created_at', 'reason', 'amount'])
+      .execute();
+  },
+
+  async down(db: Kysely<unknown>) {
+    await db.schema.dropIndex('money_tx_window_idx').on('money_transactions').execute();
+    await db.schema.dropIndex('money_tx_ledger_idx').on('money_transactions').execute();
+  },
+};
+
 export const migrationProvider: MigrationProvider = {
   async getMigrations() {
     return {
       '2026-12-01-01-ragemp-schema': schemaMigration,
+      '2026-12-06-01-admin-outbox': outboxMigration,
+      '2026-12-06-02-revoked-tokens': revokedTokensMigration,
+      '2026-12-06-03-security-events': securityEventsMigration,
+      '2026-12-06-04-ledger-indexes': ledgerIndexesMigration,
     };
   },
 };

@@ -12,6 +12,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "migrate": "tsx src/db/migrate.ts up",
     "seed:admin": "tsx src/db/seed-admin.ts",
+    "seed:e2e": "tsx src/db/seed-e2e.ts",
     "openapi:export": "tsx src/openapi/export.ts"
   },
   "dependencies": {
@@ -23,6 +24,7 @@
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.2.3",
+    "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.2",
     "kysely": "^0.28.2",
     "mysql2": "^3.14.0",

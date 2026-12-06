@@ -43,6 +43,7 @@ describe('OpenAPI document', () => {
       [
         '/api/alerts',
         '/api/audit',
+        '/api/audit/security',
         '/api/auth/login',
         '/api/auth/logout',
         '/api/auth/me',

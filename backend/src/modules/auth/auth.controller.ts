@@ -16,7 +16,7 @@ import { z } from 'zod';
 import { jsonSchema } from '../../openapi/zod-schema.js';
 import type { AppConfig } from '../../core/config.js';
 import { TOKENS } from '../../core/tokens.js';
-import { ADMIN_COOKIE_NAME, AdminAuthGuard, CurrentAdmin } from './auth.guard.js';
+import { ADMIN_COOKIE_NAME, AdminAuthGuard, CurrentAdmin, extractToken } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AdminPrincipal } from './auth.types.js';
 
@@ -71,9 +71,13 @@ export class AuthController {
   }
 
   @Post('logout')
-  @ApiOperation({ summary: 'Clear the session cookie.' })
+  @ApiOperation({
+    summary: 'End the session: the token id is denylisted server-side and the cookie is cleared.',
+  })
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const token = extractToken(req);
+    if (token) await this.authService.logout(token);
     res.clearCookie(ADMIN_COOKIE_NAME, { path: '/' });
     return { ok: true };
   }

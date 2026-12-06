@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import type { SecurityLog } from '../audit/security-log.js';
+import { TOKENS } from '../../core/tokens.js';
 import { AuthService } from './auth.service.js';
 import type { AdminPrincipal } from './auth.types.js';
 
@@ -33,6 +35,7 @@ export class AdminAuthGuard implements CanActivate {
   constructor(
     @Inject(AuthService) private readonly authService: AuthService,
     @Inject(Reflector) private readonly reflector: Reflector,
+    @Inject(TOKENS.SECURITY_LOG) private readonly securityLog: SecurityLog,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -50,6 +53,15 @@ export class AdminAuthGuard implements CanActivate {
       ]) ?? 1;
 
     if (admin.adminLevel < requiredLevel) {
+      await this.securityLog.record({
+        kind: 'action_denied',
+        adminAccountId: admin.accountId,
+        ip: req.ip,
+        // The route pattern, not the raw URL: bounded values and no ids or query strings in the log.
+        action: `${req.method} ${String(req.route?.path ?? 'unknown')}`,
+        targetAccountId: parseTargetId(req.params?.accountId),
+        details: { reason: 'level_too_low', required: requiredLevel, actual: admin.adminLevel },
+      });
       throw new ForbiddenException(`Requires admin level ${requiredLevel}`);
     }
 
@@ -57,7 +69,7 @@ export class AdminAuthGuard implements CanActivate {
   }
 }
 
-function extractToken(req: Request): string | undefined {
+export function extractToken(req: Request): string | undefined {
   const cookieToken = (req.cookies as Record<string, string> | undefined)?.[ADMIN_COOKIE_NAME];
   if (cookieToken) return cookieToken;
 
@@ -66,4 +78,9 @@ function extractToken(req: Request): string | undefined {
     return authHeader.slice('Bearer '.length).trim();
   }
   return undefined;
+}
+
+function parseTargetId(raw: unknown): number | undefined {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : undefined;
 }

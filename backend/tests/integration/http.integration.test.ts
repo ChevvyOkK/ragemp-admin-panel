@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import amqp from 'amqplib';
@@ -12,10 +13,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { AppModule } from '../../src/app.module.js';
 import { adminGameCommandSchema, QUEUES } from '../../src/contract/game-commands.js';
 import { parseConfig } from '../../src/core/config.js';
+import { TOKENS } from '../../src/core/tokens.js';
+import type { OutboxRelay } from '../../src/modules/outbox/outbox.relay.js';
 import { RabbitGamePublisher } from '../../src/core/rabbitmq.js';
 import { createDb, migrationProvider } from '../../src/db/database.js';
 import type { Database } from '../../src/db/schema.js';
-import { applyHttpSettings } from '../../src/http-setup.js';
+import { applyHttpSettings, applySecurityHeaders } from '../../src/http-setup.js';
 import { ADMIN_COOKIE_NAME } from '../../src/modules/auth/auth.guard.js';
 
 const amqpUrl = process.env.AMQP_URL ?? 'amqp://ragemp:ragemp@127.0.0.1:5672';
@@ -23,6 +26,8 @@ const config = parseConfig({
   ...process.env,
   AMQP_URL: amqpUrl,
   JWT_SECRET: 'http-integration-secret-at-least-32-chars',
+  // Tests seed and tamper with balances between calls, so the dashboard must not serve a cached result.
+  ECONOMY_RECONCILE_CACHE_SECONDS: '0',
 });
 
 const DAY = 24 * 3600 * 1000;
@@ -42,11 +47,16 @@ interface Seed {
 }
 
 function cookieFor(accountId: number): string {
-  const token = jwt.sign({ sub: String(accountId) }, config.JWT_SECRET, { algorithm: 'HS256' });
+  const token = jwt.sign({ sub: String(accountId) }, config.JWT_SECRET, {
+    algorithm: 'HS256',
+    jwtid: randomUUID(),
+  });
   return `${ADMIN_COOKIE_NAME}=${token}`;
 }
 
 async function drainQueue(count: number) {
+  // Commands sit in admin_outbox until the relay runs; the app under test does not start its timer.
+  await app.get<OutboxRelay>(TOKENS.OUTBOX_RELAY).drain();
   const conn = await amqp.connect(amqpUrl);
   const ch = await conn.createChannel();
   const messages: Array<{
@@ -160,6 +170,7 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
     }).compile();
     app = moduleRef.createNestApplication();
     applyHttpSettings(app, config);
+    applySecurityHeaders(app);
     app.use(cookieParser());
     await app.init();
     http = app.getHttpServer();
@@ -167,6 +178,9 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
 
   beforeEach(async () => {
     for (const table of [
+      'admin_outbox',
+      'revoked_tokens',
+      'admin_security_events',
       'jail_sentences',
       'anticheat_alerts',
       'money_transactions',
@@ -212,6 +226,47 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
       const logout = await agent.post('/api/auth/logout').expect(200);
       expect(String(logout.headers['set-cookie'])).toContain(`${ADMIN_COOKIE_NAME}=;`);
       await agent.get('/api/auth/me').expect(401);
+    });
+
+    it('rejects a replayed token after logout, while a newer session keeps working', async () => {
+      await seed();
+      const login = () =>
+        request(http).post('/api/auth/login').send({ login: 'lvl2', password: 'pass12345' });
+      const stolen = String((await login().expect(200)).headers['set-cookie']);
+      const other = String((await login().expect(200)).headers['set-cookie']);
+
+      await request(http).get('/api/auth/me').set('Cookie', stolen).expect(200);
+      await request(http).post('/api/auth/logout').set('Cookie', stolen).expect(200);
+      await request(http).get('/api/auth/me').set('Cookie', stolen).expect(401);
+      await request(http).get('/api/players').set('Cookie', stolen).expect(401);
+      await request(http).get('/api/auth/me').set('Cookie', other).expect(200);
+
+      const rows = await db.selectFrom('revoked_tokens').selectAll().execute();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.expires_at.getTime()).toBeGreaterThan(Date.now());
+    });
+
+    it('purges denylist rows of expired tokens on the next logout', async () => {
+      const s = await seed();
+      await db
+        .insertInto('revoked_tokens')
+        .values({
+          jti: randomUUID(),
+          account_id: s.levels[2],
+          expires_at: new Date(Date.now() - 1000),
+        })
+        .execute();
+      const token = jwt.sign({ sub: String(s.levels[2]) }, config.JWT_SECRET, {
+        algorithm: 'HS256',
+        jwtid: randomUUID(),
+        expiresIn: 3600,
+      });
+      await request(http)
+        .post('/api/auth/logout')
+        .set('Cookie', `${ADMIN_COOKIE_NAME}=${token}`)
+        .expect(200);
+      const rows = await db.selectFrom('revoked_tokens').select('jti').execute();
+      expect(rows).toHaveLength(1);
     });
 
     it('rejects wrong passwords, unknown logins and non-admin accounts', async () => {
@@ -454,6 +509,75 @@ describe('HTTP API on MariaDB + RabbitMQ', () => {
         .expect(400);
       expect(await db.selectFrom('money_transactions').select('id').execute()).toHaveLength(2);
       expect(await db.selectFrom('admin_audit').select('id').execute()).toEqual([]);
+    });
+  });
+
+  describe('security events: denied actions and failed logins', () => {
+    it('records failed and denied logins with the login and address, never the password', async () => {
+      const s = await seed();
+      const attempt = (login: string, password: string) =>
+        request(http).post('/api/auth/login').send({ login, password });
+      await attempt('lvl2', 'wrong-password-123').expect(401);
+      await attempt('ghost', 'another-guess-456').expect(401);
+      await attempt('lvl0', 'pass12345').expect(403);
+      await attempt('lvl2', 'pass12345').expect(200);
+
+      const rows = await db.selectFrom('admin_security_events').selectAll().orderBy('id').execute();
+      expect(rows.map((r) => [r.kind, r.login, r.admin_account_id])).toEqual([
+        ['login_failed', 'lvl2', s.levels[2]],
+        ['login_failed', 'ghost', null],
+        ['login_denied', 'lvl0', s.levels[0]],
+      ]);
+      expect(rows.every((r) => r.ip)).toBe(true);
+      const dump = JSON.stringify(rows);
+      for (const secret of ['wrong-password-123', 'another-guess-456', 'pass12345']) {
+        expect(dump).not.toContain(secret);
+      }
+    });
+
+    it('records a level-denied action and a hierarchy denial, and still writes no admin_audit row', async () => {
+      const s = await seed();
+      await request(http)
+        .post(`/api/players/${s.playerAccId}/ban`)
+        .set('Cookie', cookieFor(s.levels[1]))
+        .send({ hours: 1, reason: 'x' })
+        .expect(403);
+      await request(http)
+        .post(`/api/players/${s.levels[2]}/kick`)
+        .set('Cookie', cookieFor(s.levels[2]))
+        .send({ reason: 'x' })
+        .expect(403);
+
+      const rows = await db.selectFrom('admin_security_events').selectAll().orderBy('id').execute();
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({
+        kind: 'action_denied',
+        admin_account_id: s.levels[1],
+        action: 'POST /api/players/:accountId/ban',
+        target_account_id: s.playerAccId,
+      });
+      expect(rows[1]).toMatchObject({
+        kind: 'action_denied',
+        admin_account_id: s.levels[2],
+        action: 'kick',
+        target_account_id: s.levels[2],
+      });
+      expect(await db.selectFrom('admin_audit').select('id').execute()).toEqual([]);
+    });
+
+    it('exposes the events to level 3 only', async () => {
+      const s = await seed();
+      await request(http).post('/api/auth/login').send({ login: 'lvl2', password: 'nope-nope' });
+      await request(http)
+        .get('/api/audit/security')
+        .set('Cookie', cookieFor(s.levels[2]))
+        .expect(403);
+      const res = await request(http)
+        .get('/api/audit/security?kind=login_failed')
+        .set('Cookie', cookieFor(s.levels[3]))
+        .expect(200);
+      expect(res.body.total).toBe(1);
+      expect(res.body.items[0]).toMatchObject({ kind: 'login_failed', login: 'lvl2' });
     });
   });
 

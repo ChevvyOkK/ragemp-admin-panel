@@ -19,6 +19,12 @@ export interface AnticheatAlertRecord {
 }
 
 export interface AuditStore {
+  listSecurityEvents(filter: {
+    kind?: string;
+    limit: number;
+    offset: number;
+  }): Promise<{ items: SecurityEventRecord[]; total: number }>;
+
   listAudit(filter: {
     action?: string;
     adminAccountId?: number;
@@ -32,4 +38,16 @@ export interface AuditStore {
     limit: number;
     offset: number;
   }): Promise<{ items: AnticheatAlertRecord[]; total: number }>;
+}
+
+export interface SecurityEventRecord {
+  id: number;
+  kind: string;
+  adminAccountId: number | null;
+  login: string | null;
+  ip: string | null;
+  action: string | null;
+  targetAccountId: number | null;
+  details: Record<string, unknown>;
+  createdAt: Date;
 }
