@@ -12,6 +12,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "migrate": "tsx src/db/migrate.ts up",
     "seed:admin": "tsx src/db/seed-admin.ts",
+    "seed:e2e": "tsx src/db/seed-e2e.ts",
     "openapi:export": "tsx src/openapi/export.ts"
   },
   "dependencies": {

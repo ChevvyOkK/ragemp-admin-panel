@@ -23,6 +23,7 @@
     "test:integration": "npm --workspace=backend run test:integration",
     "migrate": "npm --workspace=backend run migrate",
     "seed:admin": "npm --workspace=backend run seed:admin",
+    "seed:e2e": "npm --workspace=backend run seed:e2e",
     "openapi:export": "npm --workspace=backend run openapi:export"
   },
   "devDependencies": {
